@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 150" width="1200" height="150" role="img" aria-labelledby="t d">
+  <title id="t">QuietFlow in numbers</title>
+  <desc id="d">24 AI services for cleanup. 10 ways to turn speech into text. 17 Whisper models, one click each. 19 tools for your AI apps over MCP. 0 accounts, ads or telemetry. 3 systems: Windows, macOS and Linux.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14142a"/>
+      <stop offset="1" stop-color="#24244a"/>
+    </linearGradient>
+    <linearGradient id="num" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b9b9ff"/>
+      <stop offset="1" stop-color="#ff9a8a"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1200" height="150" rx="24"/></clipPath>
+    <style>
+      text { font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+      .c { opacity: 0; animation: up 0.9s cubic-bezier(.2,.8,.2,1) both; }
+      .c2 { animation-delay: .12s } .c3 { animation-delay: .24s } .c4 { animation-delay: .36s }
+      .c5 { animation-delay: .48s } .c6 { animation-delay: .6s }
+      @keyframes up { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: translateY(0) } }
+      @media (prefers-reduced-motion: reduce) { .c { animation: none; opacity: 1 } }
+    </style>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1200" height="150" fill="url(#bg)"/>
+    <g stroke="#ffffff" stroke-opacity="0.1">
+      <line x1="200" y1="30" x2="200" y2="120"/><line x1="400" y1="30" x2="400" y2="120"/>
+      <line x1="600" y1="30" x2="600" y2="120"/><line x1="800" y1="30" x2="800" y2="120"/>
+      <line x1="1000" y1="30" x2="1000" y2="120"/>
+    </g>
+    <g text-anchor="middle">
+      <g class="c c1"><text x="100" y="74" font-size="46" font-weight="700" fill="url(#num)">24</text>
+        <text x="100" y="102" font-size="14" fill="#c9c9e6">AI services</text><text x="100" y="121" font-size="14" fill="#8f8fb8">for cleanup</text></g>
+      <g class="c c2"><text x="300" y="74" font-size="46" font-weight="700" fill="url(#num)">10</text>
+        <text x="300" y="102" font-size="14" fill="#c9c9e6">speech engines</text><text x="300" y="121" font-size="14" fill="#8f8fb8">on your PC or online</text></g>
+      <g class="c c3"><text x="500" y="74" font-size="46" font-weight="700" fill="url(#num)">17</text>
+        <text x="500" y="102" font-size="14" fill="#c9c9e6">Whisper models</text><text x="500" y="121" font-size="14" fill="#8f8fb8">one click each</text></g>
+      <g class="c c4"><text x="700" y="74" font-size="46" font-weight="700" fill="url(#num)">19</text>
+        <text x="700" y="102" font-size="14" fill="#c9c9e6">tools for AI apps</text><text x="700" y="121" font-size="14" fill="#8f8fb8">over MCP</text></g>
+      <g class="c c5"><text x="900" y="74" font-size="46" font-weight="700" fill="url(#num)">0</text>
+        <text x="900" y="102" font-size="14" fill="#c9c9e6">accounts, ads</text><text x="900" y="121" font-size="14" fill="#8f8fb8">or telemetry</text></g>
+      <g class="c c6"><text x="1100" y="74" font-size="46" font-weight="700" fill="url(#num)">3</text>
+        <text x="1100" y="102" font-size="14" fill="#c9c9e6">systems</text><text x="1100" y="121" font-size="14" fill="#8f8fb8">Win · Mac · Linux</text></g>
+    </g>
+  </g>
+</svg>

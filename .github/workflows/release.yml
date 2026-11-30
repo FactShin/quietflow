@@ -1,0 +1,107 @@
+# Builds QuietFlow installers on real Windows, macOS and Linux machines.
+# Runs for a version tag like v1.3.0 (and attaches every installer to that GitHub Release), or by
+# hand from the Actions tab. Not on every push: Mac build minutes count ten times on private repos.
+name: Build installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Build jobs may only read the repository. Only the last job, which attaches the finished files to
+# the release, may write (see its own permissions).
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # One x64 machine builds both standalone installers: x64, and ARM64 (cross-compiled).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Test
+        run: cargo test --release
+      - name: Build installers (x64 and ARM64)
+        shell: cmd
+        env:
+          # Read-only: lets the build script look up whisper.cpp's releases without hitting the shared rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools\windows-installer.cmd all
+      - name: Test the x64 installer (install, start, offline speech, uninstall)
+        shell: cmd
+        run: tools\test-windows-installer.cmd x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quietflow-windows
+          path: dist/*.exe
+
+  linux:
+    # One x64 machine builds every Linux installer for x64 and ARM64 (.deb, .rpm, Arch package,
+    # universal .run), tests the x64 ones by really installing them, and checks the ARM64 ones.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - name: Test
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev pkg-config
+          cargo test --release
+      - name: Build the Linux installers (x64 and ARM64)
+        env:
+          # Read-only: lets the build script look up whisper.cpp's releases without hitting the shared rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sudo -E env "PATH=$PATH" HOME=$HOME bash tools/linux-installers.sh all
+      - name: Test the x64 installers (install, start, offline speech, uninstall)
+        run: sudo -E env "PATH=$PATH" bash tools/linux-test-installers.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quietflow-linux
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.run
+
+  macos:
+    strategy:
+      matrix:
+        runner: [macos-15, macos-15-intel]   # Apple silicon, Intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --release
+      - name: Build app and .dmg
+        run: bash tools/macos-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quietflow-${{ matrix.runner }}
+          path: dist/*.dmg
+
+  release:
+    # Attaches whatever was built and passed its tests, even if one system failed, so a problem on
+    # one system never holds back the others. Files with the same name are replaced.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      # QuietFlow's updater checks each download against this list before installing it.
+      - name: Checksums
+        run: cd artifacts && sha256sum $(ls | grep -v SHA256SUMS.txt) > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*

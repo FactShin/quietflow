@@ -1,0 +1,42 @@
+QuietFlow 1.3.0 - Linux installers
+==================================
+
+Each installer is complete on its own: speech recognition (Whisper with its English model) is
+included and works offline. Pick the folder for your Linux, then the file for your PC:
+  "x64" / "amd64" / "x86_64"  = most PCs (Intel or AMD)
+  "arm64" / "aarch64"         = ARM PCs (Snapdragon laptops, Raspberry Pi 4/5 with 64-bit OS…)
+Not sure? Open a terminal and type:  uname -m
+
+UBUNTU, DEBIAN, KALI, LINUX MINT, POP!_OS, ZORIN, ELEMENTARY, MX LINUX  ->  .deb
+  Double-click the .deb (Software / Software Manager / Package Installer opens), or in a terminal:
+    sudo apt install ./quietflow_1.3.0_amd64.deb
+
+FEDORA, openSUSE, RHEL, ROCKY, ALMALINUX (9 or newer), NOBARA  ->  .rpm
+    sudo dnf install ./quietflow-1.3.0-1.x86_64.rpm        (openSUSE: sudo zypper install ./…rpm)
+
+ARCH, MANJARO, ENDEAVOUROS, GARUDA, CACHYOS  ->  .pkg.tar.zst
+    sudo pacman -U quietflow-1.3.0-1-x86_64.pkg.tar.zst
+
+ANY OTHER LINUX  ->  universal installer (.run)
+    sh QuietFlow-Setup-1.3.0-linux-x64.run            (for everyone; asks for your password)
+    sh QuietFlow-Setup-1.3.0-linux-x64.run --user     (just for you, no password)
+    Remove later:  sh /opt/quietflow/uninstall.sh
+
+AFTER INSTALLING
+  Open QuietFlow from your app menu (it also starts when you sign in). Hold Super + Shift (Super
+  is the Windows key), talk, and let go.
+  Needs a Linux from about 2021 or newer (glibc 2.34+): Ubuntu 22.04+, Debian 12+, Mint 21+,
+  current Kali, Fedora 35+, RHEL 9+, Arch.
+
+WAYLAND OR X11?
+  Kali, Mint (Cinnamon/MATE/Xfce) and Xfce desktops use X11: everything works.
+  Ubuntu and Fedora start in Wayland by default: QuietFlow's window works, but for the shortcut
+  and pasting choose "Ubuntu on Xorg" / "GNOME on Xorg" at the login screen (gear icon).
+
+AI CLEANUP
+  QuietFlow picks one that works: Claude Code or Codex if installed, or a local AI app that's
+  running. Home offers "Set up free local AI" (installs Ollama in a terminal window; asks for your
+  password once). Settings lists every other option.
+
+REMOVE
+  .deb: sudo apt remove quietflow     .rpm: sudo dnf remove quietflow     Arch: sudo pacman -R quietflow

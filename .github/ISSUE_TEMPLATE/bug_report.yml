@@ -1,0 +1,53 @@
+name: Something doesn't work
+description: Report a problem with QuietFlow.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing QuietFlow! Issues are public: don't paste API keys, passwords or private dictations.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Open Settings → Speech
+        2. Pick …
+        3. Hold Win + Shift and say …
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows (x64, Intel/AMD)
+        - Windows (ARM64, Snapdragon)
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Linux (x64)
+        - Linux (ARM64)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: QuietFlow version
+      description: Shown at the bottom of the sidebar, e.g. 1.3.0.
+    validations:
+      required: true
+  - type: input
+    id: services
+    attributes:
+      label: Speech and AI you use
+      placeholder: e.g. Whisper on this PC + Claude Code, or OpenAI API key
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (optional)
+      description: Help → Report a problem saves a zip with the logs. Look inside before attaching it here.

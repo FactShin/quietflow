@@ -1,0 +1,13 @@
+# Build output
+/target
+/dist
+# Downloaded by the installer scripts while building (Whisper program and speech model)
+/installer/windows/payload
+/installer/linux/payload
+# Ready-to-copy installer folders made by tools/make-usb-folder.cmd
+/exe installer
+/linux installers
+*.part
+*.wav
+# Test recording (made with Windows' built-in voice by tools/make-test-wav.ps1), used by the installer tests.
+!/tools/test-speech.wav

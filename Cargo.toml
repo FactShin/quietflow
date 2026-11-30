@@ -1,0 +1,90 @@
+[package]
+name = "quietflow"
+version = "1.3.0"
+edition = "2021"
+description = "Hold-to-talk dictation with the speech and AI services you choose"
+license = "PolyForm-Noncommercial-1.0.0"
+
+[[bin]]
+name = "quietflow"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "=0.29.1", default-features = false, features = ["default_fonts", "glow"] }
+cpal = "0.15"
+hound = "3.5"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = "3"
+dirs = "5"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "bmp"] }
+chrono = "0.4"
+# Unpacking the Linux Whisper download (.tar.gz).
+tar = "0.4"
+flate2 = "1"
+# Checking downloads and releases (SHA-256), encrypting traffic to a paired computer, random tokens.
+sha2 = "0.10"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
+base64 = "0.22"
+# Pairing two computers with a short code: a password-authenticated key exchange (pure Rust).
+spake2 = { version = "0.4", default-features = false }
+rand_core = { version = "0.6", default-features = false }
+
+# Windows and macOS: the system's own TLS (schannel / Security framework). On Windows ARM64,
+# rustls/ring would need clang to build.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+ureq = { version = "2", default-features = false, features = ["json", "native-tls", "gzip"] }
+native-tls = "0.2"
+
+# Linux: everything in pure Rust or loaded at run time, so one build runs on any distribution
+# (Debian, Ubuntu, Kali, Mint, Fedora, Arch…): TLS by rustls (no OpenSSL version to match), keys read
+# from the X server with x11rb, paste via enigo (x11rb), window through X11 (XWayland on Wayland
+# desktops). The only system library linked is ALSA's libasound (sound).
+[target.'cfg(target_os = "linux")'.dependencies]
+ureq = { version = "2", default-features = false, features = ["json", "tls", "gzip"] }
+eframe = { version = "=0.29.1", default-features = false, features = ["default_fonts", "glow", "x11"] }
+x11rb = "0.13"
+enigo = { version = "0.2", default-features = false, features = ["x11rb"] }
+
+# macOS: keys read with device_query, paste with enigo (needs Accessibility permission).
+[target.'cfg(target_os = "macos")'.dependencies]
+device_query = "2"
+enigo = "0.2"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_System_Threading",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_LibraryLoader",
+    "Win32_Storage_FileSystem",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+] }
+# The system volume (lower or mute other sound while dictating). Same version cpal already uses.
+windows = { version = "0.54", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+] }
+
+[profile.release]
+opt-level = 3
+
+# Everyday test builds without debug info: about a third of the disk space, and faster. Crash
+# notes still name the file and line.
+[profile.dev]
+debug = 0

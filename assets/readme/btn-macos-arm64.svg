@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 72" width="340" height="72" role="img" aria-label="Download for Mac: Apple silicon · M1 and newer">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#4338ca"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="c"><rect x="1" y="1" width="338" height="70" rx="16"/></clipPath>
+    <style>
+      text { font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+      .shine { animation: s 5s ease-in-out infinite; }
+      @keyframes s { 0%, 55% { transform: translateX(-140px) } 100% { transform: translateX(340px) } }
+      @media (prefers-reduced-motion: reduce) { .shine { animation: none; opacity: 0 } }
+    </style>
+  </defs>
+  <g clip-path="url(#c)">
+    <rect x="1" y="1" width="338" height="70" rx="16" fill="#1d1d38"/>
+    <rect class="shine" x="0" y="0" width="110" height="72" fill="url(#shine)" transform="skewX(-20)"/>
+  </g>
+  <rect x="1" y="1" width="338" height="70" rx="16" fill="none" stroke="#45457a" stroke-width="1.5"/>
+  <circle cx="36" cy="36" r="20" fill="#5b5bd6"/>
+  <path d='M36 24 v18 M28 35 l8 8 l8 -8 M27 49 h18' fill='none' stroke='#ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/>
+  <text x="70" y="32" font-size="18" font-weight="700" fill="#ffffff">Download for Mac</text>
+  <text x="70" y="53" font-size="13" fill="#a9a9cf">Apple silicon · M1 and newer</text>
+</svg>

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="t d">
+  <title id="t">Talk the way you talk</title>
+  <desc id="d">Three examples cycle. "uh, can we, can we move the demo to Friday" becomes "Can we move the demo to Friday?". "grocery list one milk two eggs three bread and four coffee" becomes a numbered list: Milk, Eggs, Bread, Coffee. "Sarah, sorry, I mean Maria, can you send the deck" becomes "Maria, can you send the deck?".</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14142a"/>
+      <stop offset="1" stop-color="#24244a"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7c7cf0"/>
+      <stop offset="1" stop-color="#ff8a7a"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1200" height="400" rx="28"/></clipPath>
+    <style>
+      text { font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+      .s, .hl { opacity: 0; animation: scene 12s ease-in-out infinite both; }
+      .s2, .h2 { animation-delay: 4s } .s3, .h3 { animation-delay: 8s }
+      @keyframes scene {
+        0% { opacity: 0; transform: translateY(8px) }
+        4% { opacity: 1; transform: translateY(0) }
+        30% { opacity: 1; transform: translateY(0) }
+        33.3% { opacity: 0; transform: translateY(-6px) }
+        100% { opacity: 0 }
+      }
+      .flow { stroke-dasharray: 6 10; animation: flow 0.9s linear infinite; }
+      @keyframes flow { to { stroke-dashoffset: -16 } }
+      @media (prefers-reduced-motion: reduce) {
+        .s, .hl, .flow { animation: none }
+        .s1, .h1 { opacity: 1 }
+      }
+    </style>
+  </defs>
+
+  <g clip-path="url(#card)">
+    <rect width="1200" height="400" fill="url(#bg)"/>
+
+    <text x="60" y="70" font-size="30" font-weight="700" fill="#ffffff">Talk the way you talk.</text>
+    <text x="60" y="100" font-size="17" fill="#a9a9cf">Filler words, stammers and spoken corrections are cleaned up. Every word you meant is kept.</text>
+
+    <!-- Panels -->
+    <rect x="60" y="128" width="480" height="212" rx="18" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.12"/>
+    <rect x="660" y="128" width="480" height="212" rx="18" fill="#ffffff" fill-opacity="0.09" stroke="#7c7cf0" stroke-opacity="0.55"/>
+    <text x="84" y="160" font-size="12" font-weight="600" fill="#8f8fb8" letter-spacing="1.4">YOU SAY</text>
+    <text x="684" y="160" font-size="12" font-weight="600" fill="#a5a5ff" letter-spacing="1.4">QUIETFLOW TYPES</text>
+
+    <!-- Arrow between the panels -->
+    <line class="flow" x1="560" y1="234" x2="628" y2="234" stroke="url(#arrow)" stroke-width="3" stroke-linecap="round"/>
+    <path d="M626 224 l14 10 l-14 10" fill="none" stroke="#ff8a7a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Scene 1: filler words and repeats -->
+    <g class="s s1">
+      <text x="84" y="206" font-size="20" font-style="italic" fill="#c4c4e4">“uh, can we, can we move</text>
+      <text x="84" y="236" font-size="20" font-style="italic" fill="#c4c4e4">the demo to Friday”</text>
+      <text x="684" y="216" font-size="26" font-weight="600" fill="#ffffff">Can we move the demo</text>
+      <text x="684" y="250" font-size="26" font-weight="600" fill="#ffffff">to Friday?</text>
+    </g>
+
+    <!-- Scene 2: spoken lists -->
+    <g class="s s2">
+      <text x="84" y="206" font-size="20" font-style="italic" fill="#c4c4e4">“grocery list one milk two eggs</text>
+      <text x="84" y="236" font-size="20" font-style="italic" fill="#c4c4e4">three bread and four coffee”</text>
+      <g font-size="21" fill="#ffffff">
+        <text x="684" y="196" font-weight="600">Grocery list:</text>
+        <text x="684" y="226">1. Milk</text>
+        <text x="684" y="256">2. Eggs</text>
+        <text x="684" y="286">3. Bread</text>
+        <text x="684" y="316">4. Coffee</text>
+      </g>
+    </g>
+
+    <!-- Scene 3: corrections -->
+    <g class="s s3">
+      <text x="84" y="206" font-size="20" font-style="italic" fill="#c4c4e4">“Sarah, sorry, I mean Maria,</text>
+      <text x="84" y="236" font-size="20" font-style="italic" fill="#c4c4e4">can you send the deck”</text>
+      <text x="684" y="216" font-size="26" font-weight="600" fill="#ffffff">Maria, can you send</text>
+      <text x="684" y="250" font-size="26" font-weight="600" fill="#ffffff">the deck?</text>
+    </g>
+
+    <!-- Tabs that follow the examples -->
+    <g font-size="14" font-weight="600" text-anchor="middle">
+      <rect x="60" y="356" width="196" height="30" rx="15" fill="#ffffff" fill-opacity="0.06"/>
+      <rect class="hl h1" x="60" y="356" width="196" height="30" rx="15" fill="#5b5bd6"/>
+      <text x="158" y="376" fill="#e6e6ff">Filler words &amp; repeats</text>
+      <rect x="266" y="356" width="140" height="30" rx="15" fill="#ffffff" fill-opacity="0.06"/>
+      <rect class="hl h2" x="266" y="356" width="140" height="30" rx="15" fill="#5b5bd6"/>
+      <text x="336" y="376" fill="#e6e6ff">Spoken lists</text>
+      <rect x="416" y="356" width="196" height="30" rx="15" fill="#ffffff" fill-opacity="0.06"/>
+      <rect class="hl h3" x="416" y="356" width="196" height="30" rx="15" fill="#5b5bd6"/>
+      <text x="514" y="376" fill="#e6e6ff">“Sorry, I mean…” fixes</text>
+    </g>
+    <text x="1140" y="376" font-size="13" fill="#8f8fb8" text-anchor="end">A built-in cleanup pass runs first, then the AI you choose</text>
+  </g>
+</svg>

@@ -1,0 +1,37 @@
+QuietFlow 1.3.0 - Windows installers
+====================================
+
+Copy this folder to a USB drive and run the right installer on each PC.
+Each installer is complete on its own: speech recognition is included and works
+offline, so nothing else needs to be downloaded to start dictating.
+
+WHICH ONE?
+  Most PCs (Intel or AMD processor) ...... QuietFlow-Setup-1.3.0-windows-x64.exe
+  ARM PCs (Snapdragon / Surface on ARM) .. QuietFlow-Setup-1.3.0-windows-arm64.exe
+
+  Not sure? Settings > System > About > "System type" says
+  "x64-based processor" or "ARM-based processor".
+
+INSTALL
+  1. Double-click the installer.
+     If Windows says "Windows protected your PC", click More info > Run anyway
+     (the installer isn't code-signed).
+  2. Approve the administrator prompt (it installs for everyone on the PC).
+  3. Optional: tick "Also set up free AI cleanup on this PC" to get a free,
+     private AI (Ollama) installed in the background. Needs internet.
+  4. Hold Win + Shift anywhere, talk, and let go.
+
+  Works on Windows 10 (version 1809 or newer) and Windows 11.
+
+NO QUESTIONS ASKED (several PCs)
+  QuietFlow-Setup-1.3.0-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="startup"
+
+AI CLEANUP
+  QuietFlow picks one that works on each PC: your Claude or ChatGPT plan if
+  Claude Code or Codex is installed there, or a local AI app that's running.
+  If there's none, Home offers "Set up free local AI" with one click, and
+  Settings lists every other option (Ollama, LM Studio, Jan, llama.cpp, OpenAI,
+  Gemini, Groq, Claude API and more).
+
+UNINSTALL
+  Settings > Apps > Installed apps > QuietFlow > Uninstall.

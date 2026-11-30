@@ -1,0 +1,18 @@
+# Line endings that each kind of file needs, whatever system the repository is cloned on.
+* text=auto
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+*.png binary
+*.ico binary
+*.bmp binary
+*.wav binary
+Cargo.lock text eol=lf
+.gitattributes text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf

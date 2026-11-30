@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 101 36" width="101" height="36" role="img" aria-label="Build it">
+  <style>text { font-family: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }</style>
+  <rect x="0.75" y="0.75" width="99.5" height="34.5" rx="18" fill="#f1f1ff" stroke="#d2d2fa" stroke-width="1.5"/>
+  <text x="50.5" y="23" font-size="14" font-weight="600" fill="#33338f" text-anchor="middle">Build it</text>
+</svg>
