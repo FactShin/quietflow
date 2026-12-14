@@ -1,19 +1,17 @@
 //! Global shortcuts.
 //!
-//! Hold shortcuts (dictate, Voice edit, Ask, dictate-with-cleanup, Notepad) are read by
-//! polling the keyboard. Hands-free has its own shortcut: one press starts listening, the next
-//! press stops. On Windows a low-level keyboard hook also takes the tap shortcuts that include a
-//! letter, number or function key (so the key isn't typed into the app as well), Esc only while
-//! something is recording, Space while muting in hands-free, and mouse side buttons used as
-//! shortcuts.
+//! Windows feeds keyboard and mouse transitions into the same shortcut matcher
+//! as the periodic key-state check. Polling also runs on macOS and Linux.
+//! Windows consumes tap shortcuts with ordinary keys, Esc while recording,
+//! Space while muting and assigned mouse buttons.
 //!
 //! The defaults are in `store::Settings::default` and `DEFAULT_COMBO` below.
 
 use crate::store::Store;
 use crate::winapi::{key_down, mask_shortcut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Poll interval.
@@ -210,52 +208,57 @@ fn class_of(k: i32) -> Option<Class> {
     }
 }
 
-/// Mouse side buttons taken by the Windows mouse hook (their state isn't visible otherwise).
-static XB_DOWN: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
-static MOUSE_HOOK: AtomicBool = AtomicBool::new(false);
-
-fn down(k: i32) -> bool {
-    if MOUSE_HOOK.load(Ordering::Relaxed) && is_mouse(k) {
-        return XB_DOWN[(k - vk::MBUTTON) as usize].load(Ordering::Relaxed);
-    }
-    match k {
-        vk::WIN => key_down(vk::WIN) || key_down(vk::RWIN),
-        other => key_down(other),
-    }
-}
-
-fn class_down(c: Class) -> bool {
-    match c {
-        Class::Shift => key_down(vk::SHIFT),
-        Class::Ctrl => key_down(vk::CTRL),
-        Class::Alt => key_down(vk::ALT),
-        Class::Win => key_down(vk::WIN) || key_down(vk::RWIN),
-    }
-}
-
-/// All keys of the chord are down and no other modifier is (AltGr counts as Ctrl too).
-fn chord_down_with(keys: &[i32], is_down: &dyn Fn(i32) -> bool) -> bool {
-    if keys.is_empty() || !keys.iter().all(|k| is_down(*k)) {
-        return false;
-    }
-    let used: Vec<Class> = keys.iter().filter_map(|k| class_of(*k)).collect();
-    for c in [Class::Shift, Class::Ctrl, Class::Alt, Class::Win] {
-        if class_down(c) && !used.contains(&c) {
-            if c == Class::Ctrl && keys.contains(&vk::RALT) {
-                continue;
-            }
-            return false;
+/// Windows sends side-specific keys to the hook before updating GetAsyncKeyState.
+/// Overlay just that transition on the live keyboard. Polls use the same mapping
+/// with no override, so either Shift and either Windows key work in a chord.
+fn key_state(k: i32, edge: Option<(i32, bool)>, read: &dyn Fn(i32) -> bool) -> bool {
+    use vk::*;
+    let physical = |key| match edge {
+        Some((changed, pressed)) if changed == key => pressed,
+        _ => read(key),
+    };
+    let (left, right) = match k {
+        SHIFT => (LSHIFT, RSHIFT),
+        CTRL => (LCTRL, RCTRL),
+        ALT => (LALT, RALT),
+        WIN => (WIN, RWIN),
+        _ => return physical(k),
+    };
+    if let Some((changed, pressed)) = edge {
+        if changed == left || changed == right {
+            return physical(left) || physical(right);
+        }
+        if changed == k {
+            return pressed;
         }
     }
-    true
+    // The Unix backends already map the generic VKs to both sides.
+    read(k) || match k {
+        WIN => read(RWIN),
+        _ if cfg!(windows) => read(left) || read(right),
+        _ => false,
+    }
 }
 
-fn chord_down(keys: &[i32]) -> bool {
-    chord_down_with(keys, &down)
+fn down(k: i32) -> bool {
+    key_state(k, None, &key_down)
 }
 
-fn any_down(keys: &[i32]) -> bool {
-    keys.iter().any(|k| down(*k))
+fn all_down(keys: &[i32], is_down: &dyn Fn(i32) -> bool) -> bool {
+    !keys.is_empty() && keys.iter().all(|k| is_down(*k))
+}
+
+/// AltGr can report a synthetic Ctrl alongside Right Alt.
+fn modifiers_match(keys: &[i32], is_down: &dyn Fn(i32) -> bool) -> bool {
+    [vk::SHIFT, vk::CTRL, vk::ALT, vk::WIN].iter().all(|&k| {
+        keys.iter().any(|&x| class_of(x) == class_of(k))
+            || (k == vk::CTRL && keys.contains(&vk::RALT))
+            || !is_down(k)
+    })
+}
+
+fn chord_down_with(keys: &[i32], is_down: &dyn Fn(i32) -> bool) -> bool {
+    all_down(keys, is_down) && modifiers_match(keys, is_down)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +302,15 @@ pub struct Config {
     space_mute: bool,
 }
 
+impl Config {
+    fn watches(&self, key: i32) -> bool {
+        is_modifier(key) || matches!(key, vk::SPACE | vk::ESC)
+            || self.handsfree.contains(&key)
+            || self.holds.iter().any(|(_, keys)| keys.contains(&key))
+            || self.taps.iter().any(|(_, keys)| keys.contains(&key))
+    }
+}
+
 pub fn config(st: &Store) -> Config {
     let s = &st.settings;
     let mut holds = vec![(Hold::Dictate, ptt_keys(s))];
@@ -338,291 +350,209 @@ pub fn config(st: &Store) -> Config {
 /// Set by the dictation engine: a recording is running, and whether it is hands-free.
 static SESSION: AtomicBool = AtomicBool::new(false);
 static LOCKED: AtomicBool = AtomicBool::new(false);
-static CONFIG: RwLock<Option<Config>> = RwLock::new(None);
-/// True once the Windows keyboard hook is in place (it then takes Esc, Space and key shortcuts).
-static KEY_HOOK: AtomicBool = AtomicBool::new(false);
 
 pub fn set_session(active: bool, locked: bool) {
     SESSION.store(active, Ordering::Relaxed);
     LOCKED.store(active && locked, Ordering::Relaxed);
 }
 
-/// Shortcuts with a letter, number or other ordinary key are taken by the hook on Windows.
-fn hooked(keys: &[i32]) -> bool {
-    KEY_HOOK.load(Ordering::Relaxed) && keys.iter().any(|k| !is_modifier(*k) && !is_mouse(*k))
+/// A single state machine for hook notifications and polling. Remember physically
+/// held chords even when an extra modifier disqualifies them. Releasing Alt after
+/// Voice edit mustn't start dictation, but pressing Shift again with Win held should.
+#[derive(Default)]
+struct Listener {
+    active: Option<(Hold, usize, Instant)>,
+    held: Vec<bool>,
+    taps: Vec<bool>,
+    handsfree: bool,
+    escape: bool,
+    space: bool,
+    chord_space: bool,
 }
 
-/// The shortcut listener may run only once per program, so two listeners
-/// never fight over the keys.
+impl Listener {
+    fn sample(&mut self, cfg: &Config, down: &dyn Fn(i32) -> bool, now: Instant, capture: bool, session: bool, locked: bool) -> Vec<KeyEvent> {
+        let mut events = Vec::new();
+        let enabled = !cfg.paused && !capture;
+        self.held.resize(cfg.holds.len(), false);
+        let mut best = None;
+        for ((mode, keys), prev) in cfg.holds.iter().zip(&mut self.held) {
+            let held = all_down(keys, down);
+            if held && modifiers_match(keys, down) && keys.len() >= best.map_or(0, |(_, n, _)| n) {
+                best = Some((*mode, keys.len(), !*prev));
+            }
+            *prev = held;
+        }
+
+        match (self.active, best.filter(|_| enabled)) {
+            (None, Some((mode, len, true))) => {
+                events.push(KeyEvent::Down(mode));
+                self.active = Some((mode, len, now));
+            }
+            (Some((a, _, _)), Some((b, _, _))) if a == b => {}
+            (Some((_, len, since)), Some((mode, n, true)))
+                if n > len && now.duration_since(since) < Duration::from_millis(SWITCH_MS) =>
+            {
+                events.push(KeyEvent::Switch(mode));
+                self.active = Some((mode, n, since));
+            }
+            (Some((mode, _, since)), _) => {
+                events.push(KeyEvent::Up(mode, now.duration_since(since).as_millis() as u64));
+                self.active = None;
+            }
+            _ => {}
+        }
+
+        let hf = chord_down_with(&cfg.handsfree, down);
+        // Ctrl + Alt can itself be a hold preset. Adding Space still locks it.
+        if hf && !self.handsfree && enabled {
+            events.push(KeyEvent::HandsFree);
+        }
+        self.handsfree = hf;
+
+        // Keep Space out of mute until it's released, even if Ctrl/Alt come up first.
+        let space_key = down(vk::SPACE);
+        self.chord_space = space_key && (hf || self.chord_space);
+        let space = space_key && !self.chord_space && !capture && locked && cfg.space_mute;
+        if session && locked && space != self.space {
+            events.push(KeyEvent::Space(space));
+        }
+        self.space = space;
+
+        let esc = down(vk::ESC);
+        if session && esc && !self.escape {
+            events.push(KeyEvent::Escape);
+        }
+        self.escape = esc;
+
+        self.taps.resize(cfg.taps.len(), false);
+        for ((ev, keys), prev) in cfg.taps.iter().zip(&mut self.taps) {
+            let pressed = chord_down_with(keys, down);
+            if pressed && !*prev && self.active.is_none() && !capture && (!cfg.paused || *ev == KeyEvent::TogglePause) {
+                events.push(*ev);
+            }
+            *prev = pressed;
+        }
+        events
+    }
+}
+
+/// The shortcut listener may run only once per program.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Where the listener sends key events; swapped when the dictation engine is restarted.
 pub type Target<T> = Arc<Mutex<Sender<T>>>;
 
+struct Input {
+    cfg: Config,
+    listener: Listener,
+    // Suppressed keys have no OS-level down state until their release.
+    taken: Vec<i32>,
+    tx: Sender<(KeyEvent, bool)>,
+}
+
+impl Input {
+    fn sample(&mut self, edge: Option<(i32, bool)>, read: &dyn Fn(i32) -> bool) -> bool {
+        let Some((key, pressed)) = edge else { return self.dispatch(None, read) };
+        if let Some(i) = self.taken.iter().position(|&k| k == key) {
+            if !pressed {
+                self.taken.swap_remove(i);
+                self.dispatch(edge, read);
+            }
+            return true; // suppress repeats and release, even after a binding change
+        }
+        if !self.cfg.watches(key) {
+            return false;
+        }
+        let take = self.dispatch(edge, read);
+        if take {
+            self.taken.push(key);
+        }
+        take
+    }
+
+    fn dispatch(&mut self, edge: Option<(i32, bool)>, read: &dyn Fn(i32) -> bool) -> bool {
+        let pressed = edge.and_then(|(k, pressed)| pressed.then_some(k));
+        let down = |k| key_state(k, edge, &|key| self.taken.contains(&key) || read(key));
+        let capture = CAPTURES.load(Ordering::Relaxed) != 0;
+        if capture && self.cfg.holds.iter().any(|(mode, keys)| *mode == Hold::Dictate && chord_down_with(keys, &down)) {
+            TALK_DETECTED.store(true, Ordering::Relaxed);
+        }
+        let events = self.listener.sample(
+            &self.cfg, &down, Instant::now(), capture, SESSION.load(Ordering::Relaxed), LOCKED.load(Ordering::Relaxed),
+        );
+        let mut take = pressed.is_some_and(|k| is_mouse(k) && !capture && !self.cfg.paused
+            && self.cfg.holds.iter().any(|(_, keys)| keys.contains(&k) && chord_down_with(keys, &down)));
+        for event in events {
+            let mask = match event {
+                KeyEvent::Down(mode) | KeyEvent::Switch(mode) => self.cfg.holds.iter().any(|(h, keys)| {
+                    *h == mode && keys.iter().any(|&k| matches!(class_of(k), Some(Class::Win | Class::Alt)))
+                }),
+                KeyEvent::Up(..) => false,
+                _ => {
+                    // Suppress only the ordinary key that completed this shortcut.
+                    if let Some(k) = pressed.filter(|&k| !is_modifier(k)) {
+                        take |= match event {
+                            KeyEvent::HandsFree => self.cfg.handsfree.contains(&k),
+                            KeyEvent::Escape => k == vk::ESC,
+                            KeyEvent::Space(_) => k == vk::SPACE,
+                            _ => self.cfg.taps.iter().any(|(ev, keys)| *ev == event && keys.contains(&k)),
+                        };
+                    }
+                    false
+                }
+            };
+            let _ = self.tx.send((event, mask));
+        }
+        take
+    }
+
+    fn poll(&mut self, store: &Mutex<Store>, last_cfg: &mut Instant) {
+        if last_cfg.elapsed() >= Duration::from_millis(300) {
+            if let Ok(s) = store.try_lock() {
+                self.cfg = config(&s);
+                *last_cfg = Instant::now();
+            }
+        }
+        self.sample(None, &key_down);
+    }
+}
+
 pub fn spawn<T: Send + 'static>(store: Arc<Mutex<Store>>, target: Target<T>, wrap: fn(KeyEvent) -> T, wake: impl Fn() + Send + Sync + 'static) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    if let Ok(s) = store.lock() {
-        *CONFIG.write().unwrap() = Some(config(&s));
-    }
-    let wake = Arc::new(wake);
-    let send: Arc<dyn Fn(KeyEvent) + Send + Sync> = {
-        let (target, wake) = (target.clone(), wake.clone());
-        Arc::new(move |e: KeyEvent| {
-            let tx = target.lock().unwrap().clone();
-            // If the engine is gone, keep listening: the window restarts the engine.
-            let _ = tx.send(wrap(e));
-            wake();
-        })
-    };
-    #[cfg(windows)]
-    hook::install(send.clone());
+    let cfg = config(&store.lock().unwrap_or_else(|e| e.into_inner()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Keep SendInput, engine locks and UI work off the hook thread. A single
+    // consumer also preserves press/release order for very short taps.
     std::thread::spawn(move || {
-        let mut active: Option<(Hold, Vec<i32>, Instant)> = None;
-        let mut rearm: Option<Vec<i32>> = None;
-        let mut prev_taps: Vec<bool> = Vec::new();
-        let mut prev_space = false;
-        let mut chord_space = false;
-        let mut prev_esc = false;
-        let mut prev_hf = false;
+        for (event, mask) in rx {
+            if mask {
+                mask_shortcut();
+            }
+            let target = target.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _ = target.send(wrap(event));
+            wake();
+        }
+    });
+    std::thread::spawn(move || {
+        let mut input = Input { cfg, listener: Listener::default(), taken: vec![], tx };
         let mut last_cfg = Instant::now();
+        #[cfg(windows)]
+        {
+            input = hook::run(input, &store, &mut last_cfg);
+        }
+        // Also covers a Windows message loop that failed to start or exited.
         loop {
             std::thread::sleep(Duration::from_millis(POLL_MS));
-            // Settings changes apply without a restart.
-            if last_cfg.elapsed() > Duration::from_millis(300) {
-                last_cfg = Instant::now();
-                if let Ok(s) = store.try_lock() {
-                    *CONFIG.write().unwrap() = Some(config(&s));
-                }
-            }
-            let cfg = CONFIG.read().unwrap().clone().unwrap_or_default();
-            let mut events = Vec::new();
-
-            // Hold shortcuts: the most specific chord that is down.
-            if let Some(r) = &rearm {
-                if !any_down(r) {
-                    rearm = None;
-                }
-            }
-            let best = if cfg.paused {
-                None
-            } else {
-                cfg.holds.iter().filter(|(_, k)| chord_down(k)).max_by_key(|(_, k)| k.len()).cloned()
-            };
-            match (&active, best) {
-                (None, Some((h, keys))) if rearm.is_none() => {
-                    if keys.iter().any(|k| matches!(class_of(*k), Some(Class::Win | Class::Alt))) {
-                        mask_shortcut();
-                    }
-                    events.push(KeyEvent::Down(h));
-                    active = Some((h, keys, Instant::now()));
-                }
-                (Some((a, akeys, since)), Some((b, bkeys))) if *a != b => {
-                    if since.elapsed() < Duration::from_millis(SWITCH_MS) && bkeys.len() > akeys.len() {
-                        if bkeys.iter().any(|k| matches!(class_of(*k), Some(Class::Win | Class::Alt))) {
-                            mask_shortcut();
-                        }
-                        events.push(KeyEvent::Switch(b));
-                        active = Some((b, bkeys, *since));
-                    } else {
-                        events.push(KeyEvent::Up(*a, since.elapsed().as_millis() as u64));
-                        rearm = Some(akeys.clone());
-                        active = None;
-                    }
-                }
-                (Some((a, akeys, since)), None) => {
-                    events.push(KeyEvent::Up(*a, since.elapsed().as_millis() as u64));
-                    rearm = Some(akeys.clone());
-                    active = None;
-                }
-                _ => {}
-            }
-
-            // The hands-free shortcut: one press starts listening, the next press stops.
-            let hf_down = !cfg.handsfree.is_empty() && chord_down(&cfg.handsfree);
-            let hf = !cfg.paused && active.is_none() && !hooked(&cfg.handsfree) && hf_down;
-            if hf && !prev_hf {
-                events.push(KeyEvent::HandsFree);
-            }
-            prev_hf = hf;
-
-            // Space while hands-free: mute (unless the hook does it). A Space press that belongs to
-            // the hands-free shortcut is not a mute, for as long as Space stays down.
-            let space_key = key_down(vk::SPACE);
-            if !space_key {
-                chord_space = false;
-            } else if hf_down {
-                chord_space = true;
-            }
-            let space = space_key && !chord_space;
-            if active.is_none() && SESSION.load(Ordering::Relaxed) && LOCKED.load(Ordering::Relaxed)
-                && cfg.space_mute && !KEY_HOOK.load(Ordering::Relaxed) && space != prev_space
-            {
-                events.push(KeyEvent::Space(space));
-            }
-            prev_space = space;
-
-            // Esc (the hook takes it on Windows, only while recording).
-            let esc = key_down(vk::ESC);
-            if esc && !prev_esc && !KEY_HOOK.load(Ordering::Relaxed) {
-                events.push(KeyEvent::Escape);
-            }
-            prev_esc = esc;
-
-            // Tap shortcuts (rising edge), when not held as part of a hold shortcut.
-            prev_taps.resize(cfg.taps.len(), false);
-            for (i, (ev, keys)) in cfg.taps.iter().enumerate() {
-                if hooked(keys) {
-                    prev_taps[i] = false;
-                    continue;
-                }
-                let now = chord_down(keys);
-                let allowed = !cfg.paused || *ev == KeyEvent::TogglePause;
-                if now && !prev_taps[i] && active.is_none() && allowed {
-                    events.push(*ev);
-                }
-                prev_taps[i] = now;
-            }
-
-            for e in events {
-                send(e);
-            }
+            input.poll(&store, &mut last_cfg);
         }
     });
 }
 
-/// Windows: the low-level keyboard and mouse hooks.
 #[cfg(windows)]
-mod hook {
-    use super::*;
-    use std::collections::HashSet;
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
-        MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_SYSKEYDOWN,
-        WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
-    };
-
-    static SEND: Mutex<Option<Arc<dyn Fn(KeyEvent) + Send + Sync>>> = Mutex::new(None);
-    /// Keys whose press was taken, so their release is taken too.
-    static TAKEN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
-
-    fn emit(e: KeyEvent) {
-        if let Some(f) = SEND.lock().ok().and_then(|s| s.clone()) {
-            // Never block the hook: hand the event to a short-lived thread.
-            std::thread::spawn(move || f(e));
-        }
-    }
-
-    fn taken(op: impl FnOnce(&mut HashSet<u32>) -> bool) -> bool {
-        TAKEN.lock().map(|mut t| op(t.get_or_insert_with(HashSet::new))).unwrap_or(false)
-    }
-
-    pub fn install(send: Arc<dyn Fn(KeyEvent) + Send + Sync>) {
-        *SEND.lock().unwrap() = Some(send);
-        std::thread::spawn(|| unsafe {
-            let hinst = GetModuleHandleW(std::ptr::null());
-            let kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), hinst, 0);
-            KEY_HOOK.store(!kb.is_null(), Ordering::Relaxed);
-            let ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hinst, 0);
-            MOUSE_HOOK.store(!ms.is_null(), Ordering::Relaxed);
-            let mut msg: MSG = std::mem::zeroed();
-            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        });
-    }
-
-    unsafe extern "system" fn kb_proc(code: i32, wparam: usize, lparam: isize) -> isize {
-        if code == HC_ACTION as i32 {
-            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
-            // Our own typed keys (Ctrl+V, typing the text) pass straight through.
-            if kb.dwExtraInfo != crate::winapi::INJECT_TAG {
-                let vkc = kb.vkCode;
-                let is_down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
-                let is_up = wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize;
-                if is_up && taken(|t| t.remove(&vkc)) {
-                    if vkc as i32 == vk::SPACE {
-                        emit(KeyEvent::Space(false));
-                    }
-                    return 1;
-                }
-                if is_down {
-                    if taken(|t| t.contains(&vkc)) {
-                        return 1; // key repeat of a taken key
-                    }
-                    if decide(vkc as i32) {
-                        taken(|t| t.insert(vkc));
-                        return 1;
-                    }
-                }
-            }
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
-    }
-
-    /// Should this key press be taken (and which event does it make)?
-    fn decide(k: i32) -> bool {
-        let cfg = CONFIG.read().ok().and_then(|c| c.clone()).unwrap_or_default();
-        let session = SESSION.load(Ordering::Relaxed);
-        if k == vk::ESC && session {
-            emit(KeyEvent::Escape);
-            return true;
-        }
-        // The key being pressed now isn't "down" yet for GetAsyncKeyState: count it as down.
-        let is_down = |x: i32| x == k || super::down(x);
-        let hands_free = !cfg.paused && !cfg.handsfree.is_empty() && cfg.handsfree.contains(&k) && chord_down_with(&cfg.handsfree, &is_down);
-        // Space alone mutes while hands-free; Space as part of the hands-free shortcut stops it (below).
-        if k == vk::SPACE && session && LOCKED.load(Ordering::Relaxed) && cfg.space_mute && !hands_free {
-            emit(KeyEvent::Space(true));
-            return true;
-        }
-        if is_modifier(k) {
-            return false;
-        }
-        for (ev, keys) in &cfg.taps {
-            if keys.contains(&k) && chord_down_with(keys, &is_down) && (!cfg.paused || *ev == KeyEvent::TogglePause) {
-                emit(*ev);
-                return true;
-            }
-        }
-        if hands_free {
-            emit(KeyEvent::HandsFree);
-            return true;
-        }
-        false
-    }
-
-    unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) -> isize {
-        if code == HC_ACTION as i32 {
-            let m = &*(lparam as *const MSLLHOOKSTRUCT);
-            let w = wparam as u32;
-            let button = match w {
-                WM_XBUTTONDOWN | WM_XBUTTONUP => {
-                    if (m.mouseData >> 16) & 0xFFFF == 1 {
-                        Some(vk::XBUTTON1)
-                    } else {
-                        Some(vk::XBUTTON2)
-                    }
-                }
-                WM_MBUTTONDOWN | WM_MBUTTONUP => Some(vk::MBUTTON),
-                _ => None,
-            };
-            if let Some(b) = button {
-                let cfg = CONFIG.read().ok().and_then(|c| c.clone()).unwrap_or_default();
-                let used = cfg.holds.iter().any(|(_, k)| k.contains(&b)) || cfg.taps.iter().any(|(_, k)| k.contains(&b));
-                if used {
-                    let pressed = matches!(w, WM_XBUTTONDOWN | WM_MBUTTONDOWN);
-                    XB_DOWN[(b - vk::MBUTTON) as usize].store(pressed, Ordering::Relaxed);
-                    return 1; // the browser doesn't also go back
-                }
-            }
-        }
-        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
-    }
-}
+mod hook;
 
 // ---------------------------------------------------------------- recording a shortcut
 
@@ -637,6 +567,17 @@ fn capture_candidates() -> Vec<i32> {
         v.extend([0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE]);
     }
     v
+}
+
+// "Record keys" and "Test shortcut" must never start the microphone or
+// run a rewrite. A count handles replacing one capture with another.
+static TALK_DETECTED: AtomicBool = AtomicBool::new(false);
+static CAPTURES: AtomicUsize = AtomicUsize::new(0);
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        CAPTURES.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Recording a shortcut in Settings: press the keys, let go, and the largest set held counts.
@@ -654,7 +595,21 @@ impl Default for Capture {
 
 impl Capture {
     pub fn new() -> Self {
+        TALK_DETECTED.store(false, Ordering::Relaxed);
+        CAPTURES.fetch_add(1, Ordering::Relaxed);
         Capture { started: Instant::now(), held: vec![], best: vec![] }
+    }
+
+    pub fn released(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    pub fn detected(&self) -> bool {
+        TALK_DETECTED.load(Ordering::Relaxed)
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
     }
 
     /// The keys held right now (for showing while recording).
@@ -664,9 +619,6 @@ impl Capture {
 
     /// Call every frame; Some(keys) once every key has been let go after a press.
     pub fn tick(&mut self) -> Option<Vec<i32>> {
-        if self.started.elapsed() < Duration::from_millis(250) {
-            return None; // ignore the click on the "Record keys" button
-        }
         let now: Vec<i32> = capture_candidates().into_iter().filter(|k| down(*k)).collect();
         if now.iter().any(|k| matches!(class_of(*k), Some(Class::Win | Class::Alt))) {
             mask_shortcut(); // don't open Start or the menu bar
@@ -800,5 +752,134 @@ mod tests {
         s.ptt_combo = CUSTOM_COMBO;
         s.ptt_keys = vec![vk::RSHIFT];
         assert_eq!(ptt_keys(&s), vec![vk::RSHIFT]);
+    }
+
+    fn windows_config() -> Config {
+        use vk::*;
+        Config {
+            holds: vec![
+                (Hold::Dictate, vec![WIN, SHIFT]),
+                (Hold::Command, vec![WIN, SHIFT, ALT]),
+                (Hold::Ask, vec![WIN, SHIFT, 0x41]),
+            ],
+            handsfree: vec![CTRL, ALT, SPACE],
+            space_mute: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_second_press_can_keep_one_modifier_held() {
+        use vk::*;
+        let mut state = Listener::default();
+        let cfg = windows_config();
+        let start = Instant::now();
+        let mut sample = |keys: &[i32], ms| {
+            state.sample(&cfg, &|k| keys.contains(&k), start + Duration::from_millis(ms), false, false, false)
+        };
+        assert_eq!(sample(&[WIN, SHIFT], 0), [KeyEvent::Down(Hold::Dictate)]);
+        assert!(sample(&[WIN, SHIFT], 90).is_empty());
+        assert_eq!(sample(&[WIN], 110), [KeyEvent::Up(Hold::Dictate, 110)]);
+        assert_eq!(sample(&[WIN, SHIFT], 180), [KeyEvent::Down(Hold::Dictate)]);
+        assert_eq!(sample(&[SHIFT], 980), [KeyEvent::Up(Hold::Dictate, 800)]);
+        assert_eq!(sample(&[WIN, SHIFT], 990), [KeyEvent::Down(Hold::Dictate)]);
+    }
+
+    #[test]
+    fn releasing_a_longer_chord_does_not_restart_dictation() {
+        use vk::*;
+        for (extra, mode) in [(ALT, Hold::Command), (0x41, Hold::Ask)] {
+            let cfg = windows_config();
+            let mut state = Listener::default();
+            let start = Instant::now();
+            let mut sample = |keys: &[i32], ms| {
+                state.sample(&cfg, &|k| keys.contains(&k), start + Duration::from_millis(ms), false, false, false)
+            };
+            assert_eq!(sample(&[SHIFT, WIN], 0), [KeyEvent::Down(Hold::Dictate)]);
+            assert_eq!(sample(&[SHIFT, WIN, extra], 50), [KeyEvent::Switch(mode)]);
+            assert_eq!(sample(&[SHIFT, WIN], 520), [KeyEvent::Up(mode, 520)]);
+            assert!(sample(&[SHIFT, WIN], 550).is_empty());
+            assert!(sample(&[], 600).is_empty());
+        }
+    }
+
+    #[test]
+    fn hook_and_polls_share_press_and_release_edges() {
+        use vk::*;
+        for (win, shift) in [(WIN, LSHIFT), (RWIN, RSHIFT)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut input = Input { cfg: windows_config(), listener: Listener::default(), taken: vec![], tx };
+            // During the callback the OS still reports the previous key state.
+            input.sample(Some((shift, true)), &|k| k == win);
+            input.sample(None, &|k| [win, SHIFT, shift].contains(&k));
+            input.sample(Some((shift, false)), &|k| [win, SHIFT, shift].contains(&k));
+            input.sample(None, &|k| k == win);
+            assert_eq!(rx.try_recv().unwrap(), (KeyEvent::Down(Hold::Dictate), true));
+            assert!(matches!(rx.try_recv(), Ok((KeyEvent::Up(Hold::Dictate, _), false))));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn hands_free_handles_repeats_and_survives_a_missing_hook() {
+        use vk::*;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut input = Input { cfg: windows_config(), listener: Listener::default(), taken: vec![], tx };
+        let mods = |k| [CTRL, ALT].contains(&k);
+        assert!(input.sample(Some((SPACE, true)), &mods));
+        assert!(input.sample(Some((SPACE, true)), &mods));
+        input.sample(None, &mods);
+        assert!(input.sample(Some((SPACE, false)), &mods));
+        assert_eq!(rx.try_recv().unwrap().0, KeyEvent::HandsFree);
+        assert!(rx.try_recv().is_err());
+        for _ in 0..3 {
+            input.sample(None, &|k| mods(k) || k == SPACE);
+        }
+        assert_eq!(rx.try_recv().unwrap().0, KeyEvent::HandsFree);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn mouse_only_hands_free_consumes_both_edges_unless_paused() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cfg = Config { handsfree: vec![vk::XBUTTON1], ..Default::default() };
+        let mut input = Input { cfg, listener: Listener::default(), taken: vec![], tx };
+        assert!(!input.sample(Some((vk::XBUTTON2, true)), &|_| false));
+        assert!(input.sample(Some((vk::XBUTTON1, true)), &|_| false));
+        input.cfg.paused = true;
+        assert!(input.sample(Some((vk::XBUTTON1, false)), &|_| false));
+        assert!(!input.sample(Some((vk::XBUTTON1, true)), &|_| false));
+        assert_eq!(rx.try_recv().unwrap().0, KeyEvent::HandsFree);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn capture_and_pause_never_arm_a_held_key() {
+        use vk::*;
+        let mut cfg = windows_config();
+        cfg.taps.push((KeyEvent::TogglePause, vec![F9]));
+        let mut state = Listener::default();
+        let keys = |k| [SHIFT, WIN].contains(&k);
+        let now = Instant::now();
+        assert!(state.sample(&cfg, &keys, now, true, false, false).is_empty());
+        assert!(state.sample(&cfg, &keys, now, false, false, false).is_empty());
+        cfg.paused = true;
+        assert!(state.sample(&cfg, &|k| k == F9, now, true, false, false).is_empty());
+        state.sample(&cfg, &|_| false, now, false, false, false);
+        assert_eq!(state.sample(&cfg, &|k| k == F9, now, false, false, false), [KeyEvent::TogglePause]);
+    }
+
+    #[test]
+    fn hands_free_space_does_not_mute_on_modifier_release() {
+        use vk::*;
+        let mut state = Listener::default();
+        let mut sample = |keys: &[i32]| state.sample(&windows_config(), &|k| keys.contains(&k), Instant::now(), false, true, true);
+        assert_eq!(sample(&[CTRL, ALT, SPACE]), [KeyEvent::HandsFree]);
+        assert!(sample(&[SPACE]).is_empty());
+        assert!(sample(&[]).is_empty());
+        assert_eq!(sample(&[SPACE]), [KeyEvent::Space(true)]);
+        assert_eq!(sample(&[]), [KeyEvent::Space(false)]);
+        assert_eq!(sample(&[ESC]), [KeyEvent::Escape]);
+        assert!(sample(&[ESC]).is_empty());
     }
 }

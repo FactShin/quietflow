@@ -906,12 +906,26 @@ impl eframe::App for QuietApp {
         self.bar.push_level(level, matches!(phase, Phase::Recording { .. }));
 
         let locked = self.store.lock().unwrap_or_else(|e| e.into_inner()).locked;
+        if locked || !ctx.input(|i| i.focused) {
+            self.capturing = None;
+        }
         if locked {
             self.unlock_screen(ctx);
             return;
         }
 
         self.sidebar(ctx);
+        // A hidden recorder must never leave global shortcuts suspended.
+        if let Some((slot, cap)) = &self.capturing {
+            let visible = if slot.starts_with("transform:") {
+                self.page == Page::Rewrites
+            } else {
+                self.page == Page::Settings && self.show_section("shortcuts")
+            };
+            if !visible || cap.elapsed() > Duration::from_secs(30) {
+                self.capturing = None;
+            }
+        }
         egui::CentralPanel::default().frame(Frame::none().fill(bg()).inner_margin(Margin::symmetric(36.0, 28.0))).show(ctx, |ui| {
             if let Some(err) = &last_error {
                 let mut dismiss = false;
@@ -1519,7 +1533,16 @@ impl QuietApp {
 
     fn home(&mut self, ui: &mut egui::Ui) {
         let combo = self.ptt_label();
-        title(ui, "Ready when you are", &format!("Press and hold {combo}, say what you want to write, then let go."));
+        let (phase, level, muted_mic, mic, stage) = {
+            let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            (l.phase.clone(), l.level, l.muted, l.microphone.clone(), l.stage.clone())
+        };
+        let heading = match &phase {
+            Phase::Recording { .. } => "Listening",
+            Phase::Processing { .. } => "Working on your words",
+            _ => "Ready when you are",
+        };
+        title(ui, heading, &format!("Press and hold {combo}, say what you want to write, then let go."));
         self.compare_card(ui);
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -1636,9 +1659,43 @@ impl QuietApp {
             format!(" For hands-free, press {} once to start listening and again to stop.", hotkey::chord_name(&store.settings.handsfree_keys))
         };
         card(ui, |ui| {
-            ui.label(RichText::new("Try it here").strong().color(ink()));
-            ui.label(muted(format!("Click in the box, hold {combo}, speak, then let go.{hands_free} Esc cancels.")));
-            ui.add(egui::TextEdit::multiline(&mut self.scratch).desired_rows(3).desired_width(f32::INFINITY).hint_text("Click here, hold the keys and talk…"));
+            let mut focus = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Try it here").strong().color(ink()));
+                match &phase {
+                    Phase::Recording { since, .. } => {
+                        if dark_button(ui, "Finish").clicked() {
+                            let _ = self.tx.send(Cmd::UiStop);
+                            focus = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            let _ = self.tx.send(Cmd::UiCancel);
+                        }
+                        let secs = since.elapsed().as_secs();
+                        ui.label(muted(format!("{}:{:02}", secs / 60, secs % 60)));
+                        ui.add(egui::ProgressBar::new(level.sqrt().min(1.0)).desired_width(90.0).fill(accent()));
+                        ui.label(muted(if muted_mic { "Muted" } else { &mic }).size(12.5));
+                    }
+                    Phase::Processing { .. } => {
+                        ui.spinner();
+                        ui.label(muted(&stage));
+                    }
+                    _ => {
+                        if dark_button(ui, "Start dictation").clicked() {
+                            let _ = self.tx.send(Cmd::UiStart);
+                            focus = true;
+                        }
+                        if let Phase::Done { msg, .. } | Phase::Failed { msg, .. } = &phase {
+                            ui.label(muted(msg).size(12.5));
+                        }
+                    }
+                }
+            });
+            ui.label(muted(format!("Use the button or click in the box and hold {combo}.{hands_free} Esc cancels.")));
+            let editor = ui.add(egui::TextEdit::multiline(&mut self.scratch).desired_rows(3).desired_width(f32::INFINITY).hint_text("Your words will appear here…"));
+            if focus {
+                editor.request_focus();
+            }
         });
         ui.add_space(16.0);
 

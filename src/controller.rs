@@ -107,6 +107,7 @@ pub struct Live {
     pub heartbeat: Instant,
     pub phase: Phase,
     pub level: f32,
+    pub microphone: String,
     pub app: String,
     /// What the engine is doing while processing ("Transcribing…", "Tidying…").
     pub stage: String,
@@ -135,6 +136,7 @@ impl Default for Live {
             heartbeat: Instant::now(),
             phase: Phase::Idle,
             level: 0.0,
+            microphone: String::new(),
             app: String::new(),
             stage: String::new(),
             last_error: None,
@@ -352,7 +354,11 @@ pub fn spawn(store: Arc<Mutex<Store>>, live: Arc<Mutex<Live>>, wake: Arc<dyn Fn(
                     wake();
                 }
                 Ok(Cmd::Retry(ts)) => {
-                    retry_entry(ts, &store, &live, &tx_back, &wake);
+                    if can_start {
+                        retry_entry(ts, &store, &live, &tx_back, &wake);
+                    } else {
+                        live.lock().unwrap().toast(ToastKind::Info, "Finish the current dictation before retrying.");
+                    }
                     wake();
                 }
                 Ok(Cmd::Confirm(yes)) => {
@@ -403,6 +409,12 @@ fn tick(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, s: &mut Session, tx:
         }
         return;
     };
+    if l.warn.as_deref() != Some("mic stopped") {
+        if let Some(error) = r.stream_error() {
+            l.warn = Some("mic stopped".into());
+            l.last_error = Some(format!("Microphone stopped ({error}). Finish to use the audio already captured, then check Settings → General → Microphone."));
+        }
+    }
     l.level = r.level();
     let level = l.level;
     let Phase::Recording { since, locked, .. } = l.phase.clone() else {
@@ -428,7 +440,7 @@ fn tick(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, s: &mut Session, tx:
         if left.as_secs() <= CUTOFF_WARNING_SECS && l.warn.is_none() {
             l.warn = Some(format!("{} s left", left.as_secs().max(1)));
             l.toast(ToastKind::Info, format!("Recording stops in {} seconds (longest recording: {} min).", left.as_secs(), st.max_minutes));
-        } else if l.warn.is_some() {
+        } else if l.warn.is_some() && l.warn.as_deref() != Some("mic stopped") {
             l.warn = Some(format!("{} s left", left.as_secs()));
         }
         drop(l);
@@ -519,7 +531,13 @@ fn on_key(k: KeyEvent, phase: &Phase, can_start: bool, store: &Arc<Mutex<Store>>
             s.mode = h;
             live.lock().unwrap().phase = Phase::Recording { since: *since, locked: *locked, mode: h };
         }
-        (KeyEvent::HandsFree, _) if can_start => start(store, live, s, Hold::Dictate, true),
+        (KeyEvent::HandsFree, _) if can_start => {
+            if crate::meetings::is_recording() && st.meeting_block_dictation {
+                live.lock().unwrap().toast(ToastKind::Info, "Dictation is paused while a meeting is being recorded.");
+                return;
+            }
+            start(store, live, s, Hold::Dictate, true);
+        }
         (KeyEvent::HandsFree, Phase::Recording { since, locked: false, mode }) => lock(live, s, *since, *mode),
         (KeyEvent::HandsFree, Phase::Recording { locked: true, .. }) => finish(store, live, s, tx, wake),
         (KeyEvent::Space(down), Phase::Recording { locked: true, .. }) => {
@@ -529,6 +547,8 @@ fn on_key(k: KeyEvent, phase: &Phase, can_start: bool, store: &Arc<Mutex<Store>>
             live.lock().unwrap().muted = down;
         }
         (KeyEvent::Escape, Phase::Recording { .. }) => cancel(store, live, s),
+        // Don't replace an active recording or processing phase with an unrelated action.
+        (KeyEvent::PasteLast | KeyEvent::PasteRaw | KeyEvent::CopyLast | KeyEvent::Transform(_), _) if !can_start => {}
         (KeyEvent::PasteLast, _) | (KeyEvent::PasteRaw, _) => {
             let raw = k == KeyEvent::PasteRaw;
             let last = store.lock().unwrap().history.iter().find(|e| !e.dismissed && !e.failed).map(|e| if raw { e.raw.clone() } else { e.text.clone() });
@@ -536,7 +556,7 @@ fn on_key(k: KeyEvent, phase: &Phase, can_start: bool, store: &Arc<Mutex<Store>>
                 let fg = Target::foreground();
                 if let Err(e) = paste(fg.hwnd, &fg.exe, &t, &paste_opts(&st)) {
                     let mut l = live.lock().unwrap();
-                    l.phase = Phase::Done { at: Instant::now(), msg: "Copied: press Ctrl+V".into(), action: BarAction::None };
+                    l.phase = paste_failure(&e);
                     l.last_error = Some(e);
                 } else if raw {
                     live.lock().unwrap().phase = Phase::Done { at: Instant::now(), msg: "Pasted what you said".into(), action: BarAction::None };
@@ -615,8 +635,10 @@ fn start(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, s: &mut Session, mo
     mics.extend(settings.mic_order.iter().cloned());
     match Recorder::start_ranked(&mics) {
         Ok(r) => {
-            s.rec = Some(r);
             let mut l = live.lock().unwrap();
+            l.microphone = r.device.clone();
+            s.rec = Some(r);
+            l.last_error = None;
             l.phase = Phase::Recording { since: Instant::now(), locked, mode };
             l.app = s.target.app.clone();
             l.muted = false;
@@ -626,8 +648,8 @@ fn start(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, s: &mut Session, mo
         }
         Err(e) => {
             let mut l = live.lock().unwrap();
-            l.phase = Phase::Failed { at: Instant::now(), msg: e.clone(), action: BarAction::None };
-            l.last_error = Some(e);
+            l.phase = Phase::Failed { at: Instant::now(), msg: "Can't open microphone".into(), action: BarAction::None };
+            l.last_error = Some(microphone_help(&e));
             if settings.tones_on {
                 audio::tone(audio::Tone::Error);
             }
@@ -829,16 +851,20 @@ fn use_original(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>) {
         return;
     }
     let st = settings_of(store);
-    let _ = winapi::focus(last.hwnd);
-    std::thread::sleep(Duration::from_millis(80));
-    winapi::press_undo();
+    if !focus_target(last.hwnd) || !winapi::press_undo() {
+        live.lock().unwrap().last_error = Some("Couldn't undo in the original window. Your dictation is unchanged.".into());
+        return;
+    }
     std::thread::sleep(Duration::from_millis(120));
     let r = paste(last.hwnd, &last.exe, &last.before, &paste_opts(&st));
     let mut l = live.lock().unwrap();
-    l.phase = Phase::Done {
-        at: Instant::now(),
-        msg: if r.is_ok() { "Swapped for what you said".into() } else { "Copied: press Ctrl+V".into() },
-        action: BarAction::None,
+    l.phase = match r {
+        Ok(()) => Phase::Done { at: Instant::now(), msg: "Swapped for what you said".into(), action: BarAction::None },
+        Err(e) => {
+            let phase = paste_failure(&e);
+            l.last_error = Some(e);
+            phase
+        }
     };
     l.last.at = None;
 }
@@ -864,17 +890,25 @@ fn finish(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, s: &mut Session, t
     let prepared = s.prepared.take();
     s.pending_tap = None;
     end_session(store, s);
+    let stream_error = r.stream_error();
     let (samples, rate) = r.stop();
     let secs = samples.len() as f32 / rate.max(1) as f32;
-    let min = store.lock().unwrap().settings.min_ms as f32 / 1000.0;
+    let min_ms = store.lock().unwrap().settings.min_ms.max(100);
     {
         let mut l = live.lock().unwrap();
         l.muted = false;
         l.warn = None;
         l.preview.clear();
     }
-    if secs < min.max(0.1) {
-        live.lock().unwrap().phase = Phase::Idle;
+    if secs * 1000.0 < min_ms as f32 {
+        let mut l = live.lock().unwrap();
+        let msg = if samples.is_empty() || stream_error.is_some() {
+            l.last_error = Some(microphone_help(stream_error.as_deref().unwrap_or("The microphone returned no audio")));
+            "No microphone audio".into()
+        } else {
+            format!("Hold longer (at least {min_ms} ms)")
+        };
+        l.phase = Phase::Failed { at: Instant::now(), msg, action: BarAction::None };
         return;
     }
     let target = s.target.clone();
@@ -983,6 +1017,27 @@ pub fn recognise(settings: &Settings, dict: &[String], pcm: &[f32]) -> Result<(S
     }
 }
 
+fn microphone_help(reason: &str) -> String {
+    let windows = if cfg!(windows) {
+        " In Windows Settings → Privacy & security → Microphone, allow desktop apps to access the microphone."
+    } else {
+        ""
+    };
+    format!("{reason}. Check the mute switch and Settings → General → Microphone.{windows}")
+}
+
+/// Apply the selected gain and trim before checking the level. Otherwise a
+/// quiet word or a short answer surrounded by silence can be discarded.
+fn prepare_audio(mut pcm: Vec<f32>, settings: &Settings) -> Option<Vec<f32>> {
+    if settings.boost_quiet {
+        audio::boost(&mut pcm);
+    }
+    if settings.trim_silence {
+        pcm = audio::trim_silence(&pcm);
+    }
+    (audio::rms(&pcm) >= SILENCE_RMS).then_some(pcm)
+}
+
 fn run_job(job: Job, store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, wake: &Arc<dyn Fn() + Send + Sync>) -> Outcome {
     let t0 = Instant::now();
     let (settings, dict, snippets, replacements, filters, transforms) = {
@@ -1006,19 +1061,14 @@ fn run_job(job: Job, store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, wake: &
         label: "cleanup".into(),
         target: job.target.clone(),
     };
-    // Voice edit and Ask use the selected text: copy it first, while it's still selected.
-    let selection = if matches!(job.mode, Hold::Command | Hold::Ask) { winapi::copy_selection() } else { None };
-    let mut pcm = audio::resample_16k(&job.samples, job.rate);
+    let pcm = audio::resample_16k(&job.samples, job.rate);
     o.secs = pcm.len() as f32 / audio::RATE as f32;
-    if audio::rms(&pcm) < SILENCE_RMS {
+    let Some(pcm) = prepare_audio(pcm, &settings) else {
+        o.kind = Kind::Failed(microphone_help("No sound detected"));
         return o;
-    }
-    if settings.trim_silence {
-        pcm = audio::trim_silence(&pcm);
-    }
-    if settings.boost_quiet {
-        audio::boost(&mut pcm);
-    }
+    };
+    // Only copy a selection once we have audio to work with.
+    let selection = if matches!(job.mode, Hold::Command | Hold::Ask) { winapi::copy_selection() } else { None };
     if o.audio.is_empty() && settings.keep_audio && settings.save_history {
         o.audio = save_audio(&pcm, audio::RATE, now());
     }
@@ -1038,6 +1088,7 @@ fn run_job(job: Job, store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, wake: &
     };
     o.raw = raw.clone();
     if raw.trim().is_empty() {
+        o.kind = Kind::Failed("No words recognized. Check the microphone level and the speech language in Settings → General.".into());
         return o;
     }
     let t = &job.target;
@@ -1126,7 +1177,7 @@ fn run_job(job: Job, store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, wake: &
                     && sf.notes.trim().is_empty()
                     && sf.samples.trim().is_empty()
                     && sf.output_language.trim().is_empty();
-                let mut text = prep.text.clone();
+                let mut text;
                 if ai_on && !tiny && !clean && !prep.text.trim().is_empty() {
                     stage(live, wake, "Tidying…");
                     let t_polish = Instant::now();
@@ -1175,7 +1226,7 @@ fn run_job(job: Job, store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, wake: &
                             };
                             match (broken, guard) {
                                 (false, Ok(())) => {
-                                    if !a.is_empty() || prep.text.split_whitespace().count() < 3 {
+                                    if !a.trim().is_empty() {
                                         text = a;
                                     } else {
                                         text = prompt::local_format(&prep.text);
@@ -1389,11 +1440,9 @@ fn deliver(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, _s: &mut Session,
                     }
                 }
                 "type" => {
-                    let _ = winapi::focus(target.hwnd);
-                    std::thread::sleep(Duration::from_millis(60));
-                    winapi::release_held_modifiers();
                     let chat = matches!(target.category, 0 | 2);
-                    if winapi::type_text(&text, chat) {
+                    winapi::release_held_modifiers();
+                    if focus_target(target.hwnd) && winapi::type_text(&text, chat) {
                         Ok("Typed")
                     } else {
                         paste(target.hwnd, &target.exe, &text, &paste_opts(&st)).map(|_| "Pasted")
@@ -1402,12 +1451,14 @@ fn deliver(store: &Arc<Mutex<Store>>, live: &Arc<Mutex<Live>>, _s: &mut Session,
                 _ => paste(target.hwnd, &target.exe, &text, &paste_opts(&st)).map(|_| "Pasted"),
             };
             if let Err(e) = &result {
-                write_recovery(&o.text);
+                if st.save_history && !st.encrypt_history {
+                    write_recovery(&o.text);
+                }
                 let mut l = live.lock().unwrap();
-                l.phase = Phase::Done { at: Instant::now(), msg: "Copied: press Ctrl+V".into(), action: BarAction::None };
+                l.phase = paste_failure(e);
                 l.last_error = Some(e.clone());
             } else {
-                if o.press_enter && method != "copy" {
+                if o.press_enter && method != "copy" && (!cfg!(windows) || winapi::foreground() == target.hwnd) {
                     std::thread::sleep(Duration::from_millis(120));
                     winapi::press_enter(false);
                 }
@@ -1588,11 +1639,24 @@ impl Default for PasteOpts {
     }
 }
 
+/// On Windows, never type into a different window if the original target
+/// closed or refused focus. The other platforms can only use the active app.
+fn focus_target(hwnd: isize) -> bool {
+    if cfg!(windows) && !winapi::focus(hwnd) {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    !cfg!(windows) || winapi::foreground() == hwnd
+}
+
+fn paste_failure(error: &str) -> Phase {
+    Phase::Failed { at: Instant::now(), msg: short(error), action: BarAction::None }
+}
+
 /// Put text on the clipboard, refocus the window that was active when talking started
 /// so the text lands where you were, paste, then restore
 /// the old clipboard (pictures and files included on Windows).
-/// Returns Err with a plain message when the text was only copied because Windows would block
-/// the paste keys (the app in front runs as administrator).
+/// If sending the shortcut fails, leave the dictation available for a manual paste.
 pub fn paste(hwnd: isize, exe: &str, text: &str, p: &PasteOpts) -> Result<(), String> {
     let blocked = winapi::paste_blocked_by_uipi(hwnd);
     // When the paste can't go through, the text must stay on the clipboard: no restore.
@@ -1608,8 +1672,7 @@ pub fn paste(hwnd: isize, exe: &str, text: &str, p: &PasteOpts) -> Result<(), St
         let app = exe.trim_end_matches(".exe").trim_end_matches(".EXE");
         let app = if app.is_empty() { "The app you're typing in" } else { app };
         return Err(format!(
-            "{app} is running as administrator, so Windows doesn't let QuietFlow type into it. \
-             Your text is on the clipboard: press Ctrl+V."
+            "Copied. Press Ctrl+V to paste. Windows blocks typing into {app} because it runs as administrator."
         ));
     }
     // Wait for Ctrl/Shift to be let go so they don't mix with the paste keys;
@@ -1624,17 +1687,50 @@ pub fn paste(hwnd: isize, exe: &str, text: &str, p: &PasteOpts) -> Result<(), St
     }
     // Note the clipboard's change counter right after our copy (checked again before restoring).
     let seq_after = winapi::clipboard_seq();
-    // Paste into whatever is in front even if refocusing fails (the text stays in history).
-    let _ = winapi::focus(hwnd);
-    std::thread::sleep(Duration::from_millis(60));
-    winapi::press_paste(exe);
+    let focused = focus_target(hwnd);
+    if winapi::clipboard_seq() != seq_after {
+        return Err("Clipboard changed before paste. Try Paste last again.".into());
+    }
+    if !focused {
+        return Err("Copied. Press Ctrl+V to paste. QuietFlow couldn't return to the original window.".into());
+    }
+    if !winapi::press_paste(exe) {
+        return Err("Copied. Paste manually. The app didn't accept the paste shortcut.".into());
+    }
     if let Some(old) = saved {
         std::thread::sleep(Duration::from_millis(p.restore_ms));
-        // If anything else
-        // was copied meanwhile, keep it rather than overwrite it with the old contents.
+        // Preserve anything copied since our paste.
         if winapi::clipboard_seq() == seq_after && !old.is_empty() {
             winapi::clipboard_restore(&old);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_speech_is_boosted_before_silence_detection() {
+        let mut settings = Settings::default();
+        let quiet: Vec<f32> = (0..audio::RATE).map(|i| (i as f32 * 0.05).sin() * 0.001).collect();
+        assert!(audio::rms(&quiet) < SILENCE_RMS);
+        assert!(prepare_audio(quiet.clone(), &settings).is_some());
+        assert!(prepare_audio(vec![0.0; 16_000], &settings).is_none());
+        settings.boost_quiet = false;
+        assert!(prepare_audio(quiet, &settings).is_none());
+    }
+
+    #[test]
+    fn silent_recordings_report_the_microphone_problem() {
+        let job = Job {
+            samples: vec![0.0; 48_000], rate: 48_000, mode: Hold::Dictate, target: Target::default(),
+            audio_name: None, retry_of: None, before: String::new(), prepared: None,
+        };
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        let o = run_job(job, &Arc::new(Mutex::new(Store::default())), &Arc::new(Mutex::new(Live::default())), &wake);
+        assert!(matches!(o.kind, Kind::Failed(ref e) if e.contains("No sound") && e.contains("Microphone")));
+        assert!(o.audio.is_empty());
+    }
 }
