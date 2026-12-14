@@ -472,7 +472,8 @@ flowchart LR
 | Problem | Fix |
 |---|---|
 | Nothing is typed | Make sure the cursor is in a text box. Some apps don't take pastes: Settings → System → Typing the result → *type it key by key*. With no text box, the words go to the Notepad. |
-| The shortcut does nothing | Check QuietFlow isn't paused (tray icon or the banner at the top) and that no other app uses the same keys; record different keys in Settings → General. On a Mac, allow Accessibility and Input Monitoring. |
+| The shortcut does nothing | Resume QuietFlow if paused. In 1.3.1, open **Settings → General → Keyboard shortcuts → Test shortcut** to check the keys with the microphone off. Try **F9** if Windows misses a key. On a Mac, allow Accessibility and Input Monitoring. |
+| Recording starts and stops without typing | In 1.3.1, click **Start dictation** on Home, speak, then click **Finish**. If the meter stays flat, check **Settings → General → Microphone** and allow desktop apps in Windows **Settings → Privacy & security → Microphone**. If the words appear in History, check **Settings → System → Typing the result**. |
 | It hears the wrong words | Add names and terms to your Vocabulary, pick a bigger Whisper model, or set your language instead of *detect automatically*. A closer microphone helps most. |
 | It's slow | Use a smaller Whisper model, the NVIDIA version, or Speed → *Fastest*. Settings → AI cleanup → *Speed check* tells you how long the AI takes. |
 | No microphone | Plug it in and pick it in Settings → General → Microphone; it appears without restarting. On Windows, allow microphone access for desktop apps. |
