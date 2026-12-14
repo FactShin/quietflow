@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.1
+
+- Windows shortcuts respond to both key events and polling. Hold Win and press Shift again
+  to dictate a second time. Mouse buttons also work as the hands-free shortcut.
+- In Settings → General, use **Test shortcut** to check the talk keys with the microphone off.
+  Recording a new shortcut no longer triggers other actions.
+- Home now offers **Start dictation**, **Finish**, a microphone name and a live input meter.
+- Quiet speech gets boosted before the silence check. QuietFlow tries the selected default
+  microphone before its backups and explains short recordings, missing audio and empty transcripts.
+- If Windows refuses focus or the paste shortcut, QuietFlow leaves the words on the clipboard
+  for a manual paste.
+
 ## 1.3.0
 
 The first public release.

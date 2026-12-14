@@ -14,7 +14,7 @@ const SECTIONS: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "theme", "appearance theme dark light system look"),
     (SettingsTab::General, "languages", "language languages speak translate english detect"),
     (SettingsTab::General, "microphone", "microphone mic input device system default ranked fallback backup"),
-    (SettingsTab::General, "shortcuts", "keyboard shortcut shortcuts hotkey keys hold tap double hands-free voice edit ask paste copy before after rewrite pause language bookmark record mouse"),
+    (SettingsTab::General, "shortcuts", "keyboard shortcut shortcuts hotkey test keys hold tap double hands-free voice edit ask paste copy before after rewrite pause language bookmark record mouse"),
     (SettingsTab::General, "recording", "recording length limit maximum minimum mute space thinking wake write for me"),
     (SettingsTab::Speech, "speech", "speech to text whisper model download gpu nvidia hugging face folder groq openai deepgram elevenlabs voxtral remote pair server local fallback speed fast faster loaded ready memory"),
     (SettingsTab::Cleanup, "cleanup", "ai cleanup claude chatgpt grok ollama lm studio model speed fast faster slow quick wait limit skip thinking reasoning test sample key provider tidy"),
@@ -36,7 +36,7 @@ const SECTIONS: &[(SettingsTab, &str, &str)] = &[
 ];
 
 impl QuietApp {
-    fn show_section(&self, id: &str) -> bool {
+    pub(crate) fn show_section(&self, id: &str) -> bool {
         let Some((tab, _, words)) = SECTIONS.iter().find(|s| s.1 == id) else { return false };
         let q = self.settings_search.trim().to_lowercase();
         if q.is_empty() {
@@ -118,17 +118,27 @@ impl QuietApp {
             ui.add_space(4.0);
             ui.label(RichText::new("Hold to talk").strong().color(ink()));
             ui.horizontal_wrapped(|ui| {
-                for (id, label, _) in hotkey::combos() {
+                for (id, label, keys) in hotkey::combos() {
                     if ui.selectable_label(st.ptt_combo == id, label).clicked() {
-                        st.ptt_combo = id;
-                        changed = true;
+                        self.capturing = None;
+                        self.capture_msg = None;
+                        let others = self.all_shortcuts().into_iter().skip(1).collect::<Vec<_>>();
+                        match hotkey::check_chord(&keys, &others) {
+                            Ok(()) => {
+                                st.ptt_combo = id;
+                                changed = true;
+                            }
+                            Err(e) => self.capture_msg = Some(("test".into(), false, e)),
+                        }
                     }
                 }
                 if ui.selectable_label(st.ptt_combo == hotkey::CUSTOM_COMBO, "Your own…").clicked() {
-                    st.ptt_combo = hotkey::CUSTOM_COMBO;
+                    self.capturing = None;
+                    self.capture_msg = None;
                     if st.ptt_keys.is_empty() {
-                        st.ptt_keys = hotkey::ptt_keys(&store::Settings::default());
+                        st.ptt_keys = hotkey::ptt_keys(&st);
                     }
+                    st.ptt_combo = hotkey::CUSTOM_COMBO;
                     changed = true;
                 }
             });
@@ -139,6 +149,7 @@ impl QuietApp {
                     changed = true;
                 }
             }
+            self.test_shortcut(ui, &st);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(muted("The talk key"));
@@ -177,6 +188,44 @@ impl QuietApp {
             self.store.lock().unwrap().settings = st;
             self.mark();
         }
+    }
+
+    fn test_shortcut(&mut self, ui: &mut egui::Ui, st: &store::Settings) {
+        let label = hotkey::ptt_label(st);
+        ui.horizontal_wrapped(|ui| {
+            let test = self.capturing.as_mut().filter(|(slot, _)| slot == "test");
+            if let Some((_, capture)) = test {
+                let keys = capture.tick();
+                let detected = capture.detected();
+                let held = capture.held();
+                let released = capture.released();
+                if detected && released {
+                    self.capture_msg = Some(("test".into(), true, format!("Detected {label}. The microphone stayed off.")));
+                    self.capturing = None;
+                } else if released && (keys.is_some() || capture.elapsed().as_secs() >= 10) {
+                    let seen = keys.map(|k| format!("Received {}.", hotkey::chord_name(&k))).unwrap_or_else(|| "No keys detected.".into());
+                    self.capture_msg = Some(("test".into(), false, format!("{seen} Try {label} again or select F9 above.")));
+                    self.capturing = None;
+                } else {
+                    let help = if released { format!("Hold {label}, then release. Microphone off.") } else { format!("Holding {held}") };
+                    ui.label(RichText::new(help).color(accent()).strong());
+                    if ui.small_button("Cancel").clicked() {
+                        self.capturing = None;
+                    }
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+                    return;
+                }
+            }
+            if ui.add_enabled(!st.paused, egui::Button::new("Test shortcut")).clicked() {
+                self.capturing = Some(("test".into(), hotkey::Capture::new()));
+                self.capture_msg = None;
+            }
+            if let Some((_, ok, msg)) = self.capture_msg.as_ref().filter(|(slot, _, _)| slot == "test") {
+                ui.label(RichText::new(msg).color(if *ok { good() } else { bad() }).size(12.5));
+            } else {
+                ui.label(muted(if st.paused { "Resume QuietFlow to test." } else { "Check your talk keys without recording audio." }).size(12.5));
+            }
+        });
     }
 
     fn s_recording(&mut self, ui: &mut egui::Ui) {

@@ -1136,7 +1136,8 @@ impl QuietApp {
             heading(ui, "Something isn't working");
             for (q, a) in [
                 ("Nothing is typed", "Make sure the cursor is in a text box. Some apps don't take pastes: try Settings → System → Typing the result → “type it key by key”. If there's no text box, the words go to the Notepad."),
-                ("The shortcut does nothing", "Check that QuietFlow isn't paused (tray icon or the banner at the top), and that no other app uses the same keys. Record different keys in Settings → General. On a Mac, allow QuietFlow under Privacy & Security → Accessibility and Input Monitoring."),
+                ("The shortcut does nothing", "Resume QuietFlow if paused. Use Settings → General → Keyboard shortcuts → Test shortcut. If a key is missing, try F9. On a Mac, allow Accessibility and Input Monitoring."),
+                ("It starts and stops without typing", "On Home, click Start dictation, speak and click Finish. If the meter stays flat, check the selected microphone in Settings → General. If the transcript appears in History, check Settings → System → Typing the result."),
                 ("It hears the wrong words", "Add names and terms to your Vocabulary, pick a bigger Whisper model (Settings → Speech), or set your language instead of “detect automatically”. A closer microphone helps most."),
                 ("It's slow", "Use a smaller Whisper model, the NVIDIA version if you have one, or a faster AI (Speed: Fastest). Settings → AI cleanup → Speed check tells you how long the AI takes."),
                 ("No microphone", "Plug it in and pick it in Settings → General → Microphone; it appears without restarting. On Windows, allow microphone access for desktop apps in Privacy settings."),

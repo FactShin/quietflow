@@ -22,6 +22,7 @@ pub fn default_input_name() -> String {
 
 pub struct Recorder {
     stream: Option<cpal::Stream>,
+    error: Arc<Mutex<Option<String>>>,
     samples: Arc<Mutex<Vec<f32>>>,
     level: Arc<AtomicU32>,
     /// While set, silence is recorded instead of the microphone (hold Space to think).
@@ -58,7 +59,13 @@ fn build(device: cpal::Device, loopback: bool) -> Result<Recorder, String> {
     let samples = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * 30)));
     let level = Arc::new(AtomicU32::new(0));
     let muted = Arc::new(AtomicBool::new(false));
-    let err = |e: cpal::StreamError| eprintln!("audio error: {e}");
+    let error = Arc::new(Mutex::new(None));
+    let stream_error = error.clone();
+    let err = move |e: cpal::StreamError| {
+        if let Ok(mut slot) = stream_error.lock() {
+            *slot = Some(e.to_string());
+        }
+    };
     let (s, l, m) = (samples.clone(), level.clone(), muted.clone());
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_input_stream(
@@ -85,7 +92,7 @@ fn build(device: cpal::Device, loopback: bool) -> Result<Recorder, String> {
     }
     .map_err(|e| format!("Microphone: {e}"))?;
     stream.play().map_err(|e| format!("Microphone: {e}"))?;
-    Ok(Recorder { stream: Some(stream), samples, level, muted, rate, device: name })
+    Ok(Recorder { stream: Some(stream), error, samples, level, muted, rate, device: name })
 }
 
 impl Recorder {
@@ -93,17 +100,32 @@ impl Recorder {
     /// the system default when none of them is plugged in, or one fails to open.
     pub fn start_ranked(preferred: &[String]) -> Result<Self, String> {
         let host = cpal::default_host();
-        for want in preferred.iter().filter(|m| !m.trim().is_empty()) {
-            if let Ok(mut ds) = host.input_devices() {
-                if let Some(d) = ds.find(|d| d.name().map(|n| &n == want).unwrap_or(false)) {
-                    if let Ok(r) = build(d, false) {
-                        return Ok(r);
-                    }
+        let mut last_error = "No microphone found".to_string();
+        // An empty first choice means "system default". Try it before its
+        // backups, even when a previously selected backup is still plugged in.
+        let mut tried_default = false;
+        for want in preferred.iter().map(String::as_str).chain(std::iter::once("")) {
+            let device = if want.trim().is_empty() {
+                if tried_default {
+                    continue;
+                }
+                tried_default = true;
+                host.default_input_device()
+            } else {
+                host.input_devices().ok().and_then(|mut ds| ds.find(|d| d.name().ok().as_deref() == Some(want)))
+            };
+            if let Some(d) = device {
+                match build(d, false) {
+                    Ok(r) => return Ok(r),
+                    Err(e) => last_error = e,
                 }
             }
         }
-        let device = host.default_input_device().ok_or_else(|| "No microphone found".to_string())?;
-        build(device, false)
+        Err(last_error)
+    }
+
+    pub fn stream_error(&self) -> Option<String> {
+        self.error.lock().ok()?.clone()
     }
 
     pub fn start(mic: &str) -> Result<Self, String> {
