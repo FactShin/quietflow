@@ -24,11 +24,11 @@ model are inside, so you can dictate offline the moment it's installed.
 
 <div align="center">
 
-[![Download for Windows: x64, most PCs](assets/readme/btn-windows-x64.svg)](../../releases/download/v1.3.0/QuietFlow-Setup-1.3.0-windows-x64.exe)
-[![Windows on ARM: ARM64, Snapdragon and Surface Pro](assets/readme/btn-windows-arm64.svg)](../../releases/download/v1.3.0/QuietFlow-Setup-1.3.0-windows-arm64.exe)
+[![Download for Windows: x64, most PCs](assets/readme/btn-windows-x64.svg)](../../releases/download/v1.4.0/QuietFlow-Setup-1.4.0-windows-x64.exe)
+[![Windows on ARM: ARM64, Snapdragon and Surface Pro](assets/readme/btn-windows-arm64.svg)](../../releases/download/v1.4.0/QuietFlow-Setup-1.4.0-windows-arm64.exe)
 
-[![Download for Mac: Apple silicon](assets/readme/btn-macos-arm64.svg)](../../releases/download/v1.3.0/QuietFlow-1.3.0-macos-arm64.dmg)
-[![Mac with Intel](assets/readme/btn-macos-intel.svg)](../../releases/download/v1.3.0/QuietFlow-1.3.0-macos-x86_64.dmg)
+[![Download for Mac: Apple silicon](assets/readme/btn-macos-arm64.svg)](../../releases/download/v1.4.0/QuietFlow-1.4.0-macos-arm64.dmg)
+[![Mac with Intel](assets/readme/btn-macos-intel.svg)](../../releases/download/v1.4.0/QuietFlow-1.4.0-macos-x86_64.dmg)
 
 [![Download for Linux: .deb, .rpm, Arch and a universal installer](assets/readme/btn-linux.svg)](#linux)
 [![Every download, with SHA256 checksums](assets/readme/btn-all.svg)](../../releases/latest)
@@ -41,14 +41,14 @@ model are inside, so you can dictate offline the moment it's installed.
 
 | Your computer | File |
 |---|---|
-| Windows 10 (1809+) or 11, most PCs (Intel or AMD) | `QuietFlow-Setup-1.3.0-windows-x64.exe` |
-| Windows 11 on ARM (Snapdragon, Surface Pro X…) | `QuietFlow-Setup-1.3.0-windows-arm64.exe` |
-| Mac with Apple silicon (M1 and newer) | `QuietFlow-1.3.0-macos-arm64.dmg` |
-| Mac with an Intel chip | `QuietFlow-1.3.0-macos-x86_64.dmg` |
-| Ubuntu, Debian, Kali, Mint, Pop!_OS, Zorin, elementary, MX | `quietflow_1.3.0_amd64.deb` (ARM: `_arm64.deb`) |
-| Fedora, openSUSE, RHEL / Rocky / Alma 9+ | `quietflow-1.3.0-1.x86_64.rpm` (ARM: `.aarch64.rpm`) |
-| Arch, Manjaro, EndeavourOS, CachyOS | `quietflow-1.3.0-1-x86_64.pkg.tar.zst` (ARM: `-aarch64`) |
-| Any other Linux | `QuietFlow-Setup-1.3.0-linux-x64.run` (ARM: `-linux-arm64.run`) |
+| Windows 10 (1809+) or 11, most PCs (Intel or AMD) | `QuietFlow-Setup-1.4.0-windows-x64.exe` |
+| Windows 11 on ARM (Snapdragon, Surface Pro X…) | `QuietFlow-Setup-1.4.0-windows-arm64.exe` |
+| Mac with Apple silicon (M1 and newer) | `QuietFlow-1.4.0-macos-arm64.dmg` |
+| Mac with an Intel chip | `QuietFlow-1.4.0-macos-x86_64.dmg` |
+| Ubuntu, Debian, Kali, Mint, Pop!_OS, Zorin, elementary, MX | `quietflow_1.4.0_amd64.deb` (ARM: `_arm64.deb`) |
+| Fedora, openSUSE, RHEL / Rocky / Alma 9+ | `quietflow-1.4.0-1.x86_64.rpm` (ARM: `.aarch64.rpm`) |
+| Arch, Manjaro, EndeavourOS, CachyOS | `quietflow-1.4.0-1-x86_64.pkg.tar.zst` (ARM: `-aarch64`) |
+| Any other Linux | `QuietFlow-Setup-1.4.0-linux-x64.run` (ARM: `-linux-arm64.run`) |
 
 **Not sure?** On Windows: Settings → System → About → *System type*. On a Mac: Apple menu → About This
 Mac (*Chip*). On Linux: `uname -m` prints `x86_64` (x64) or `aarch64` (ARM64).
@@ -72,7 +72,7 @@ Each release also has `SHA256SUMS.txt`, the checksums QuietFlow's own updater ch
      the background
 4. QuietFlow opens with a short first-start guide. Hold <kbd>Win</kbd> + <kbd>Shift</kbd>, talk, and let go.
 
-**Several PCs:** `QuietFlow-Setup-1.3.0-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="startup"`
+**Several PCs:** `QuietFlow-Setup-1.4.0-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="startup"`
 (add `/CURRENTUSER` to install without an administrator).
 **Update:** run a newer installer. It closes the running copy and keeps your settings and history.
 **Uninstall:** Settings → Apps → Installed apps → QuietFlow. Your data stays in `%APPDATA%\QuietFlow`
@@ -110,10 +110,10 @@ need a Linux from about 2021 on (glibc 2.34+).
 
 | Your Linux | Install |
 |---|---|
-| Ubuntu, Debian, Kali, Mint, Pop!_OS, Zorin, elementary, MX, Raspberry Pi OS | double-click the `.deb`, or `sudo apt install ./quietflow_1.3.0_amd64.deb` |
-| Fedora, openSUSE, RHEL / Rocky / Alma 9+, Nobara | `sudo dnf install ./quietflow-1.3.0-1.x86_64.rpm` (openSUSE: `sudo zypper install ./…rpm`) |
-| Arch, Manjaro, EndeavourOS, Garuda, CachyOS | `sudo pacman -U quietflow-1.3.0-1-x86_64.pkg.tar.zst` |
-| Any other Linux | `sh QuietFlow-Setup-1.3.0-linux-x64.run` (for everyone) or add `--user` (just for you) |
+| Ubuntu, Debian, Kali, Mint, Pop!_OS, Zorin, elementary, MX, Raspberry Pi OS | double-click the `.deb`, or `sudo apt install ./quietflow_1.4.0_amd64.deb` |
+| Fedora, openSUSE, RHEL / Rocky / Alma 9+, Nobara | `sudo dnf install ./quietflow-1.4.0-1.x86_64.rpm` (openSUSE: `sudo zypper install ./…rpm`) |
+| Arch, Manjaro, EndeavourOS, Garuda, CachyOS | `sudo pacman -U quietflow-1.4.0-1-x86_64.pkg.tar.zst` |
+| Any other Linux | `sh QuietFlow-Setup-1.4.0-linux-x64.run` (for everyone) or add `--user` (just for you) |
 
 Every installer adds QuietFlow to the app menu and starts it when you sign in. Remove it with your
 package manager, or `sh /opt/quietflow/uninstall.sh` for the universal installer.
@@ -317,6 +317,21 @@ swaps in your exact words. It never takes focus from the app you're typing in.
 
 ## AI choices
 
+### Select a newer model
+
+Under **Settings → AI cleanup**, choose **ChatGPT subscription (via Codex)** or **OpenAI API key**.
+Click **Choose…**, search for **Astra 6.3**, and select `gpt-6.3-astra`. Use **Test with a sample**
+to confirm your account can use it. Codex uses your signed-in ChatGPT plan. The OpenAI API is billed separately.
+
+- **Refresh** checks your provider again without changing your selection. Update Codex or Claude Code
+  and sign in if your subscription list is out of date.
+- **Built-in** entries are documented choices that may require a particular plan. If a model is missing,
+  type its exact provider ID in **Model**. Local and cloud lists are searchable too.
+- For Claude, choose a family such as `sonnet` to follow Claude Code's default for that family,
+  or select a version such as `claude-sonnet-5-5`. For ChatGPT Instant on the OpenAI API, choose `chat-latest`.
+- Choose the speech model separately in **Settings → Speech**. Existing saved choices are preserved.
+
+
 <details>
 <summary><b>Speech to text: 10 engines</b></summary>
 <br>
@@ -327,7 +342,7 @@ swaps in your exact words. It never takes focus from the app you're typing in.
 | **Whisper server on this PC** | free | Speaches, LocalAI or any OpenAI-compatible local server. |
 | **Another computer running QuietFlow** | free | Paired with a code, encrypted, over your network. |
 | **Groq Whisper** | free tier | Very fast. Needs a free Groq key. |
-| **OpenAI Whisper** | pay per minute | Needs an OpenAI key. |
+| **OpenAI transcription** | pay per minute | GPT-Transcribe for new setups. Select Whisper for file translation into English. Needs an OpenAI key. |
 | **Deepgram Nova** | pay per minute | Needs a Deepgram key. |
 | **ElevenLabs Scribe** | pay per minute | Needs an ElevenLabs key. |
 | **Mistral Voxtral** | pay per minute | Needs a Mistral key. |
@@ -472,8 +487,8 @@ flowchart LR
 | Problem | Fix |
 |---|---|
 | Nothing is typed | Make sure the cursor is in a text box. Some apps don't take pastes: Settings → System → Typing the result → *type it key by key*. With no text box, the words go to the Notepad. |
-| The shortcut does nothing | Resume QuietFlow if paused. In 1.3.1, open **Settings → General → Keyboard shortcuts → Test shortcut** to check the keys with the microphone off. Try **F9** if Windows misses a key. On a Mac, allow Accessibility and Input Monitoring. |
-| Recording starts and stops without typing | In 1.3.1, click **Start dictation** on Home, speak, then click **Finish**. If the meter stays flat, check **Settings → General → Microphone** and allow desktop apps in Windows **Settings → Privacy & security → Microphone**. If the words appear in History, check **Settings → System → Typing the result**. |
+| The shortcut does nothing | Resume QuietFlow if paused. Open **Settings → General → Keyboard shortcuts → Test shortcut** to check the keys with the microphone off. Try **F9** if Windows misses a key. On a Mac, allow Accessibility and Input Monitoring. |
+| Recording starts and stops without typing | Click **Start dictation** on Home, speak, then click **Finish**. If the meter stays flat, check **Settings → General → Microphone** and allow desktop apps in Windows **Settings → Privacy & security → Microphone**. If the words appear in History, check **Settings → System → Typing the result**. |
 | It hears the wrong words | Add names and terms to your Vocabulary, pick a bigger Whisper model, or set your language instead of *detect automatically*. A closer microphone helps most. |
 | It's slow | Use a smaller Whisper model, the NVIDIA version, or Speed → *Fastest*. Settings → AI cleanup → *Speed check* tells you how long the AI takes. |
 | No microphone | Plug it in and pick it in Settings → General → Microphone; it appears without restarting. On Windows, allow microphone access for desktop apps. |
@@ -499,7 +514,7 @@ target/release/quietflow --cleanup-test --offline   # the 24-sentence cleanup te
 | Linux | `bash tools/linux-installers.sh all` as root on Debian/Ubuntu (from Windows: `tools\linux-installers.cmd all`, through WSL). `bash tools/linux-test-installers.sh` tests them. | `.deb`, `.rpm`, `.pkg.tar.zst` and `.run`, each for x64 and ARM64 |
 | macOS | `bash tools/macos-package.sh` | `dist/QuietFlow-<version>-macos-<arch>.dmg` |
 
-**Automatic releases.** Pushing a version tag (like `v1.3.0`) runs
+**Automatic releases.** Pushing a version tag (like `v1.4.0`) runs
 [`.github/workflows/release.yml`](.github/workflows/release.yml): it tests and builds the Windows
 (x64, ARM64), Linux (x64, ARM64) and macOS (Apple silicon, Intel) installers on GitHub's machines,
 writes `SHA256SUMS.txt` and attaches everything to the release.
@@ -524,6 +539,7 @@ src/
   local_whisper.rs  Whisper on this PC: models, downloads, keeping it loaded
   local_ai.rs       local AI apps (Ollama, LM Studio…): finding, installing, models
   providers.rs      online speech and AI services
+  providers/catalog.rs    Account model lists and built-in choices
   cli.rs            Claude Code / Codex / Grok subscription apps
   assistant.rs      Ask
   meetings.rs       Meetings: recording, transcripts, notes, exports

@@ -10,8 +10,8 @@ to start dictating.
 
 | Your PC | File |
 |---|---|
-| Most PCs (Intel or AMD processor) | **QuietFlow-Setup-1.3.1-windows-x64.exe** |
-| ARM PCs (Snapdragon, Surface Pro X / Surface Laptop with Snapdragon…) | **QuietFlow-Setup-1.3.1-windows-arm64.exe** |
+| Most PCs (Intel or AMD processor) | **QuietFlow-Setup-1.4.0-windows-x64.exe** |
+| ARM PCs (Snapdragon, Surface Pro X / Surface Laptop with Snapdragon…) | **QuietFlow-Setup-1.4.0-windows-arm64.exe** |
 
 Not sure? Settings → System → About → "System type" says "x64-based processor" or "ARM-based processor".
 
@@ -41,14 +41,14 @@ removes an older "just for me" copy (version 1.0.x) automatically.
 **Silent install** (for setting up several PCs):
 
 ```
-QuietFlow-Setup-1.3.1-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="startup"
+QuietFlow-Setup-1.4.0-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="startup"
 ```
 
 Add `/CURRENTUSER` to install without an administrator, just for the signed-in user.
 
 ## macOS (11 Big Sur or newer, Apple silicon or Intel)
 
-1. Open **QuietFlow-1.3.1-macos-…dmg** and drag **QuietFlow** into **Applications**.
+1. Open **QuietFlow-1.4.0-macos-…dmg** and drag **QuietFlow** into **Applications**.
 2. The first time, right-click QuietFlow → **Open** (it isn't signed by Apple yet).
 3. Allow the three permissions macOS asks for:
    - **Microphone**: to hear you.
@@ -66,10 +66,10 @@ model) is included and works offline. Needs a Linux from about 2021 on (glibc 2.
 
 | Your Linux | Install |
 |---|---|
-| **Ubuntu, Debian, Kali, Linux Mint, Pop!_OS, Zorin, elementary, MX** | double-click **quietflow_1.3.1_amd64.deb**, or `sudo apt install ./quietflow_1.3.1_amd64.deb` |
-| **Fedora, openSUSE, RHEL / Rocky / Alma 9+** | `sudo dnf install ./quietflow-1.3.1-1.x86_64.rpm` (openSUSE: `sudo zypper install ./…rpm`) |
-| **Arch, Manjaro, EndeavourOS, CachyOS** | `sudo pacman -U quietflow-1.3.1-1-x86_64.pkg.tar.zst` |
-| **Any other Linux** | `sh QuietFlow-Setup-1.3.1-linux-x64.run` (for everyone; asks for your password) or `--user` (just for you) |
+| **Ubuntu, Debian, Kali, Linux Mint, Pop!_OS, Zorin, elementary, MX** | double-click **quietflow_1.4.0_amd64.deb**, or `sudo apt install ./quietflow_1.4.0_amd64.deb` |
+| **Fedora, openSUSE, RHEL / Rocky / Alma 9+** | `sudo dnf install ./quietflow-1.4.0-1.x86_64.rpm` (openSUSE: `sudo zypper install ./…rpm`) |
+| **Arch, Manjaro, EndeavourOS, CachyOS** | `sudo pacman -U quietflow-1.4.0-1-x86_64.pkg.tar.zst` |
+| **Any other Linux** | `sh QuietFlow-Setup-1.4.0-linux-x64.run` (for everyone; asks for your password) or `--user` (just for you) |
 
 Each adds QuietFlow to the app menu and starts it when you sign in. Hold **Super + Shift** (Super is the
 Windows key), talk, and let go.
@@ -109,4 +109,4 @@ You need Rust (https://rustup.rs).
 | macOS | `bash tools/macos-package.sh` | `dist/QuietFlow-…dmg` |
 
 The GitHub workflow in `.github/workflows/release.yml` builds all of these automatically whenever a
-version tag (like `v1.3.1`) is pushed.
+version tag (like `v1.4.0`) is pushed.
