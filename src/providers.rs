@@ -1,6 +1,6 @@
 //! Talking to speech-to-text and AI services.
 //! Speech: any OpenAI-compatible `/audio/transcriptions` endpoint.
-//! Cleanup: Anthropic Messages API (Claude) or any OpenAI-compatible `/chat/completions`.
+//! Cleanup: Anthropic Messages, OpenAI Responses or OpenAI-compatible Chat Completions.
 
 use crate::store::ServiceCfg;
 use serde_json::{json, Value};
@@ -17,10 +17,18 @@ pub fn set_lockdown(on: bool) {
     LOCKDOWN.store(on, Ordering::Relaxed);
 }
 
+pub fn lockdown() -> bool {
+    LOCKDOWN.load(Ordering::Relaxed)
+}
+
 pub fn set_reasoning(level: &str) {
     if let Ok(mut r) = REASONING.lock() {
         *r = level.to_string();
     }
+}
+
+pub fn chosen_effort() -> Option<String> {
+    REASONING.lock().ok().and_then(|r| (!r.is_empty()).then(|| r.clone()))
 }
 
 fn blocked(cfg: &ServiceCfg, speech: bool) -> Result<(), String> {
@@ -30,11 +38,42 @@ fn blocked(cfg: &ServiceCfg, speech: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Models that only accept the default temperature (OpenAI's reasoning models).
+fn gpt_generation(model: &str) -> Option<u32> {
+    model.strip_prefix("gpt-")?.split(['.', '-']).next()?.parse().ok()
+}
+
+fn openai_reasoning(m: &str) -> bool {
+    m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || gpt_generation(m).is_some_and(|n| n >= 5)
+}
+
 fn reasoning_model(model: &str) -> bool {
-    let m = model.trim().to_lowercase();
-    let m = m.rsplit('/').next().unwrap_or(&m).to_string();
-    m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-5") || m.contains("reasoner") || m.contains("-r1")
+    let lower = model.trim().to_ascii_lowercase();
+    let m = lower.rsplit('/').next().unwrap_or(&lower);
+    openai_reasoning(m) || m.contains("reasoner") || m.contains("-r1")
+}
+
+/// New OpenAI models and Responses-only variants use the native endpoint.
+/// Keep other OpenAI-compatible services on their Chat Completions contract.
+fn uses_responses(preset: &str, model: &str) -> bool {
+    preset == "openai" && (gpt_generation(model).is_some_and(|n| n >= 6)
+        || model == "chat-latest" || model.starts_with("gpt-5.6-")
+        || model.contains("-codex") || model.ends_with("-pro") || model.contains("-pro-"))
+}
+
+fn response_text(reply: &Value) -> Result<String, String> {
+    if reply["status"].as_str().is_some_and(|s| s != "completed") {
+        return Err("OpenAI didn't finish the response. Try a lower thinking level or another model.".into());
+    }
+    let text = reply["output"].as_array().into_iter().flatten()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|part| part["type"] == "output_text")
+        .filter_map(|part| part["text"].as_str())
+        .collect::<String>();
+    if text.trim().is_empty() {
+        return Err("OpenAI didn't return text for this request.".into());
+    }
+    Ok(text)
 }
 
 /// One shared connection pool: after the first request the secure connection to a service is
@@ -77,8 +116,8 @@ pub fn warm(cfg: &ServiceCfg, system: &str, speech: bool) {
     if local && system.is_empty() {
         return;
     }
-    let url = if cfg.preset == "anthropic" && base(cfg).is_empty() {
-        "https://api.anthropic.com/v1/models".to_string()
+    let url = if cfg.preset == "anthropic" {
+        format!("{}/models", catalog::anthropic_base(cfg))
     } else if cfg.preset == "remote" {
         return;
     } else if base(cfg).is_empty() {
@@ -130,12 +169,11 @@ pub fn warm(cfg: &ServiceCfg, system: &str, speech: bool) {
 /// How hard a reasoning model thinks: the person's choice, or light thinking unless "Best
 /// quality" (a model's default can take several seconds longer for a cleanup).
 fn effort_for(cfg: &ServiceCfg, model: &str, speed: &str) -> Option<String> {
-    let chosen = REASONING.lock().map(|r| r.clone()).unwrap_or_default();
-    if !chosen.is_empty() {
-        return Some(chosen);
+    if let Some(level) = chosen_effort() {
+        return Some(level);
     }
     let m = model.trim().to_lowercase();
-    let openai_family = m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-5");
+    let openai_family = openai_reasoning(&m);
     if speed != "quality" && openai_family && matches!(cfg.preset.as_str(), "openai" | "custom" | "azure") {
         return Some("low".into());
     }
@@ -253,9 +291,13 @@ pub fn setup_problem(cfg: &ServiceCfg, speech: bool) -> Option<String> {
     None
 }
 
-/// Models the provider offers: (id to use, short description). Asked from the provider itself
-/// where it can tell us; built-in lists only where the provider has no way to list them.
-pub fn list_models(cfg: &ServiceCfg, speech: bool) -> Result<Vec<(String, String)>, String> {
+pub mod catalog;
+
+pub fn list_models(cfg: &ServiceCfg, speech: bool) -> Result<catalog::Models, String> {
+    catalog::load(cfg, speech).map(|catalog| catalog.entries)
+}
+
+fn discover(cfg: &ServiceCfg, speech: bool) -> Result<catalog::Models, String> {
     let p = cfg.preset.as_str();
     if speech && p == "local_whisper" {
         let mut v: Vec<(String, String)> = crate::local_whisper::MODELS
@@ -277,19 +319,14 @@ pub fn list_models(cfg: &ServiceCfg, speech: bool) -> Result<Vec<(String, String
                     ("whisper-large".into(), "Whisper large (hosted)".into()),
                 ])
             }
-            "elevenlabs" => return Ok(vec![("scribe_v1".into(), "Scribe v1".into())]),
+            "elevenlabs" => return Ok(vec![("scribe_v2".into(), "Scribe v2".into()), ("scribe_v1".into(), "Scribe v1".into())]),
             "remote" => return crate::api::remote_models(cfg).map(|v| v.into_iter().map(|m| (m, String::new())).collect()),
             _ => {}
         }
     }
     match p {
-        "claude_sub" => Ok(vec![
-            ("haiku".into(), "Haiku · fastest".into()),
-            ("sonnet".into(), "Sonnet · balanced".into()),
-            ("opus".into(), "Opus · smartest, slower".into()),
-            ("fable".into(), "Fable · newest".into()),
-        ]),
-        "chatgpt_sub" => crate::cli::codex_models(),
+        "claude_sub" => Ok(Vec::new()), // Claude Code supports aliases and pinned IDs.
+        "chatgpt_sub" => crate::cli::codex_models(&cfg.base_url),
         "grok_sub" => crate::cli::grok_models(&cfg.base_url),
         "command" | "off" => Ok(vec![]),
         p if !speech && crate::local_ai::is_local(p) => {
@@ -309,68 +346,7 @@ pub fn list_models(cfg: &ServiceCfg, speech: bool) -> Result<Vec<(String, String
                 })
                 .collect())
         }
-        "anthropic" => {
-            let key = effective_key(cfg);
-            let url = format!("{}/v1/models?limit=100", if base(cfg).is_empty() { "https://api.anthropic.com".into() } else { base(cfg) });
-            let v: Value = agent()
-                .get(&url)
-                .set("x-api-key", &key)
-                .set("anthropic-version", "2023-06-01")
-                .call()
-                .map_err(http_err)?
-                .into_json()
-                .map_err(|e| e.to_string())?;
-            Ok(v["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| {
-                    let id = m["id"].as_str()?.to_string();
-                    let name = m["display_name"].as_str().unwrap_or("").to_string();
-                    Some((id, name))
-                })
-                .collect())
-        }
-        _ => {
-            if base(cfg).is_empty() {
-                return Err("Set the address first".into());
-            }
-            let mut req = agent().get(&format!("{}/models", base(cfg)));
-            let key = effective_key(cfg);
-            if !key.is_empty() {
-                req = req.set("Authorization", &format!("Bearer {key}"));
-            }
-            let v: Value = req.call().map_err(http_err)?.into_json().map_err(|e| e.to_string())?;
-            let mut out: Vec<(String, String)> = v["data"]
-                .as_array()
-                .or_else(|| v["models"].as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|m| {
-                    let raw = m["id"].as_str().or_else(|| m["name"].as_str())?;
-                    // Gemini lists "models/gemini-…"; the short name is what chat requests take.
-                    let id = raw.strip_prefix("models/").unwrap_or(raw).to_string();
-                    let note = m["display_name"]
-                        .as_str()
-                        .or_else(|| m["name"].as_str())
-                        .filter(|n| *n != id && *n != raw)
-                        .unwrap_or("")
-                        .to_string();
-                    Some((id, note))
-                })
-                .filter(|(id, _)| {
-                    let l = id.to_lowercase();
-                    let audio = l.contains("whisper") || l.contains("transcribe");
-                    if speech {
-                        audio
-                    } else {
-                        !audio && !l.contains("embed") && !l.contains("tts") && !l.contains("dall-e") && !l.contains("image")
-                    }
-                })
-                .collect();
-            out.sort_by(|a, b| a.0.cmp(&b.0));
-            Ok(out)
-        }
+        _ => catalog::cloud(cfg, speech),
     }
 }
 
@@ -475,34 +451,27 @@ fn transcribe_openai(cfg: &ServiceCfg, language: &str, wav: &[u8], hint: &str, t
     if base(cfg).is_empty() {
         return Err("Set the speech service address in Settings".into());
     }
+    let model = cfg.model.trim();
+    if translate && cfg.preset == "openai" && model != "whisper-1" {
+        return Err("OpenAI file translation requires whisper-1. Turn off translation to use the selected transcription model.".into());
+    }
     let endpoint = if translate && matches!(cfg.preset.as_str(), "openai" | "groq" | "custom" | "local") { "translations" } else { "transcriptions" };
     let url = format!("{}/audio/{endpoint}", base(cfg));
     let boundary = format!(
         "----quietflow{}",
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
     );
-    let mut body: Vec<u8> = Vec::with_capacity(wav.len() + 1024);
-    let mut field = |name: &str, value: &str| {
-        body.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
-        );
-    };
-    field("model", cfg.model.trim());
-    field("response_format", "json");
+    let mut fields = vec![("model", model), ("response_format", "json")];
     if !language.trim().is_empty() && endpoint == "transcriptions" {
-        field("language", language.trim());
+        let field = if model == "gpt-transcribe" { "languages[]" } else { "language" };
+        fields.push((field, language.trim()));
     }
-    if !hint.trim().is_empty() && cfg.preset != "mistral" {
-        field("prompt", hint.trim());
+    if model == "gpt-4o-transcribe-diarize" {
+        fields.push(("chunking_strategy", "auto"));
+    } else if !hint.trim().is_empty() && cfg.preset != "mistral" {
+        fields.push(("prompt", hint.trim()));
     }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(wav);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let body = multipart(&boundary, &fields, wav);
 
     let key = effective_key(cfg);
     let ctype = format!("multipart/form-data; boundary={boundary}");
@@ -534,7 +503,7 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
     }
     let key = effective_key(cfg);
     if cfg.preset == "anthropic" {
-        let url = format!("{}/v1/messages", if base(cfg).is_empty() { "https://api.anthropic.com".into() } else { base(cfg) });
+        let url = format!("{}/messages", catalog::anthropic_base(cfg));
         // Long instructions are kept by Claude between dictations (prompt caching), so it reads
         // only the new words; short ones are below Claude's minimum and sent plainly.
         let system_field = if system.len() > 4000 {
@@ -542,11 +511,10 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
         } else {
             json!(system)
         };
-        // Temperature 0, as the cleanup guide recommends: the same words give the same text.
+        // New Claude models reject the sampling parameters of earlier releases.
         let body = json!({
             "model": cfg.model.trim(),
             "max_tokens": 4096,
-            "temperature": 0,
             "system": system_field,
             "messages": [{"role": "user", "content": user}],
         });
@@ -570,6 +538,9 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
                     .join("")
             })
             .unwrap_or_default();
+        if text.trim().is_empty() || v["stop_reason"] == "max_tokens" {
+            return Err("Claude didn't return a complete answer. Try another model or a shorter recording.".into());
+        }
         return Ok(text);
     }
     if base(cfg).is_empty() {
@@ -578,23 +549,31 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
     let local = crate::local_ai::is_local(&cfg.preset);
     // A local app with no model chosen uses the best one it has.
     let model = if local { crate::local_ai::resolve_model(cfg)? } else { cfg.model.trim().to_string() };
-    let url = format!("{}/chat/completions", base(cfg));
-    let mut body = json!({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user}
-        ],
-    });
+    let responses = uses_responses(&cfg.preset, &model);
+    let endpoint = if responses { "responses" } else { "chat/completions" };
+    let url = format!("{}/{endpoint}", base(cfg));
+    let mut body = if responses {
+        json!({"model": model, "instructions": system, "input": user, "store": false})
+    } else {
+        json!({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user}
+            ],
+        })
+    };
     let mut auto_effort = false;
     if reasoning_model(&model) {
-        // These only take their default temperature; how hard they think can be chosen.
         if let Some(effort) = effort_for(cfg, &model, speed) {
             auto_effort = REASONING.lock().map(|r| r.is_empty()).unwrap_or(true);
-            body["reasoning_effort"] = json!(effort);
+            if responses {
+                body["reasoning"] = json!({"effort": effort});
+            } else {
+                body["reasoning_effort"] = json!(effort);
+            }
         }
-    } else {
-        // Temperature 0, as the cleanup guide recommends: the same words give the same text.
+    } else if !responses && !model.contains("claude-") {
         body["temperature"] = json!(0);
     }
     if local {
@@ -615,7 +594,7 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
     // A service that doesn't take the automatic thinking level gets the request without it.
     if auto_effort && matches!(&result, Err(ureq::Error::Status(400, _))) {
         if let Some(o) = body.as_object_mut() {
-            o.remove("reasoning_effort");
+            o.remove(if responses { "reasoning" } else { "reasoning_effort" });
         }
         result = post(&body);
     }
@@ -634,8 +613,104 @@ pub fn chat(cfg: &ServiceCfg, system: &str, user: &str, speed: &str) -> Result<S
         other => http_err(other),
     })?;
     let v: Value = resp.into_json().map_err(|e| format!("Bad reply from AI service: {e}"))?;
+    if responses {
+        return response_text(&v);
+    }
     v["choices"][0]["message"]["content"]
         .as_str()
         .map(crate::local_ai::strip_thinking)
         .ok_or_else(|| "The AI service didn't return any text".to_string())
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    // Observe the actual request on loopback without a provider account.
+    fn service(preset: &str, model: &str, replies: Vec<Value>) -> (ServiceCfg, std::thread::JoinHandle<Vec<(String, String)>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = ServiceCfg {
+            preset: preset.into(), model: model.into(), api_key: "fixture-key".into(),
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+        };
+        let handle = std::thread::spawn(move || {
+            replies.into_iter().map(|reply| {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut head).unwrap(), 0);
+                }
+                let n = head.to_lowercase().lines().find_map(|s| s.strip_prefix("content-length:"))
+                    .map(|s| s.trim().parse::<usize>().unwrap()).unwrap_or(0);
+                let mut body = vec![0; n];
+                reader.read_exact(&mut body).unwrap();
+                let reply = reply.to_string();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+                (head, String::from_utf8(body).unwrap())
+            }).collect()
+        });
+        (cfg, handle)
+    }
+
+    #[test]
+    fn astra_uses_responses_and_only_returns_the_finished_message() {
+        let reply = json!({"status":"completed","output":[
+            {"type":"reasoning","content":[{"type":"output_text","text":"ignore"}]},
+            {"type":"message","content":[{"type":"output_text","text":"Hello"},{"type":"output_text","text":"."}]}
+        ]});
+        let (cfg, handle) = service("openai", "gpt-6.3-astra", vec![reply]);
+        assert_eq!(chat(&cfg, "instructions", "hello", "balanced").unwrap(), "Hello.");
+        let (head, body) = &handle.join().unwrap()[0];
+        assert!(head.starts_with("POST /v1/responses "));
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body, json!({"model":"gpt-6.3-astra","store":false,"instructions":"instructions","input":"hello","reasoning":{"effort":"low"}}));
+        assert!(response_text(&json!({"status":"incomplete","output":[]})).is_err());
+        assert!(response_text(&json!({"output":[]})).is_err());
+    }
+
+    #[test]
+    fn compatible_cloud_services_keep_their_chat_endpoint_and_model_id() {
+        let (cfg, handle) = service("openrouter", "openai/gpt-6.3-astra", vec![json!({"choices":[{"message":{"content":"Hi."}}]})]);
+        assert_eq!(chat(&cfg, "system", "test", "balanced").unwrap(), "Hi.");
+        let (head, body) = &handle.join().unwrap()[0];
+        assert!(head.starts_with("POST /v1/chat/completions "));
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["model"], "openai/gpt-6.3-astra");
+        assert!(body.get("temperature").is_none());
+        assert!(!uses_responses("openai", "gpt-4o-mini"));
+        assert!(reasoning_model("gpt-7-new"));
+    }
+
+    #[test]
+    fn claude_reads_more_than_one_page_and_sends_no_sampling_parameters() {
+        let (cfg, handle) = service("anthropic", "claude-opus-5-5", vec![
+            json!({"data":[{"id":"claude-a"}],"has_more":true,"last_id":"claude-a"}),
+            json!({"data":[{"id":"claude-b"}],"has_more":false}),
+            json!({"content":[{"type":"thinking"},{"type":"text","text":"Ready."}]}),
+        ]);
+        let models = list_models(&cfg, false).unwrap();
+        assert!(models.iter().any(|m| m.0 == "claude-b"));
+        assert_eq!(chat(&cfg, "system", "test", "balanced").unwrap(), "Ready.");
+        let requests = handle.join().unwrap();
+        assert!(requests[1].0.contains("after_id=claude-a"));
+        assert!(requests[2].0.starts_with("POST /v1/messages "));
+        let body: Value = serde_json::from_str(&requests[2].1).unwrap();
+        assert_eq!(body["model"], "claude-opus-5-5");
+        assert!(body.get("temperature").is_none());
+    }
+
+    #[test]
+    fn transcription_uses_the_selected_models_language_field() {
+        for (model, language) in [("gpt-transcribe", "languages[]"), ("whisper-1", "language")] {
+            let (cfg, handle) = service("openai", model, vec![json!({"text":"test"})]);
+            assert_eq!(transcribe_openai(&cfg, "en", b"wav", "terms", false).unwrap(), "test");
+            let (head, body) = &handle.join().unwrap()[0];
+            assert!(head.starts_with("POST /v1/audio/transcriptions "));
+            assert!(body.contains(&format!("name=\"{language}\"\r\n\r\nen")));
+            assert!(body.contains(model));
+        }
+    }
 }

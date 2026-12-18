@@ -16,8 +16,8 @@ const SECTIONS: &[(SettingsTab, &str, &str)] = &[
     (SettingsTab::General, "microphone", "microphone mic input device system default ranked fallback backup"),
     (SettingsTab::General, "shortcuts", "keyboard shortcut shortcuts hotkey test keys hold tap double hands-free voice edit ask paste copy before after rewrite pause language bookmark record mouse"),
     (SettingsTab::General, "recording", "recording length limit maximum minimum mute space thinking wake write for me"),
-    (SettingsTab::Speech, "speech", "speech to text whisper model download gpu nvidia hugging face folder groq openai deepgram elevenlabs voxtral remote pair server local fallback speed fast faster loaded ready memory"),
-    (SettingsTab::Cleanup, "cleanup", "ai cleanup claude chatgpt grok ollama lm studio model speed fast faster slow quick wait limit skip thinking reasoning test sample key provider tidy"),
+    (SettingsTab::Speech, "speech", "speech to text whisper model transcribe transcription download gpu nvidia hugging face folder groq openai deepgram elevenlabs voxtral remote pair server local fallback speed fast faster loaded ready memory"),
+    (SettingsTab::Cleanup, "cleanup", "ai cleanup claude chatgpt codex openai gpt astra 6.3 sol 6.2 luna terra 6.1 fable opus sonnet haiku gemini cloud grok ollama lm studio model speed fast faster slow quick wait limit skip thinking reasoning test sample key provider tidy"),
     (SettingsTab::Cleanup, "testset", "test set score corrections benchmark"),
     (SettingsTab::Coding, "code", "coding variables names camel snake case symbols file mention mentions cursor windsurf developer vocabulary"),
     (SettingsTab::Connections, "mcp", "integrations mcp connect claude code desktop codex cursor openclaw agent hook skill write access program"),
@@ -588,7 +588,7 @@ impl QuietApp {
                                     Ok(()) => (true, "✔ Whisper is ready on this PC".into()),
                                     Err(e) => (false, e),
                                 });
-                                cache.lock().unwrap().retain(|k, _| !k.starts_with("true|local_whisper"));
+                                cache.lock().unwrap().retain(|k, _| !k.speech);
                                 c2.request_repaint();
                             });
                         }
@@ -702,7 +702,7 @@ impl QuietApp {
                 }
                 _ => {
                     changed |= field_row(ui, "Address", &mut s.speech.base_url, false, "https://…/v1");
-                    changed |= model_picker(ui, "speech_models", &mut s.speech, true, &self.models, ctx, "whisper-1");
+                    changed |= model_picker(ui, "speech_models", &mut s.speech, true, &self.models, ctx, "speech model ID");
                     ui.horizontal(|ui| {
                         changed |= field_row(ui, "API key", &mut s.speech.api_key, !self.show_speech_key, "not needed for local");
                         if ui.small_button(if self.show_speech_key { "Hide" } else { "Show" }).clicked() {
@@ -767,8 +767,8 @@ impl QuietApp {
                         }
                     }
                     let how = match prog {
-                        "claude" => "Uses the Claude account you signed in with in Claude Code (Pro or Max plan). No API key needed.",
-                        "codex" => "Uses the ChatGPT account you signed in with in Codex (Plus or Pro plan). No API key needed.",
+                        "claude" => "Uses your Claude plan through Claude Code. Update Claude Code for current models.",
+                        "codex" => "Uses your ChatGPT plan through Codex. Update Codex and sign in for current models.",
                         _ => "Uses the account you signed in with in the Grok app. No API key needed.",
                     };
                     ui.horizontal_wrapped(|ui| {
@@ -791,8 +791,8 @@ impl QuietApp {
                     let name = crate::local_ai::server_name(&preset);
                     let state = self.models.lock().unwrap().get(&model_key(&s.cleanup, false)).cloned();
                     ui.horizontal_wrapped(|ui| match &state {
-                        Some(ModelList::Ready(list)) if !list.is_empty() => {
-                            ui.label(RichText::new(format!("✔ {name} is running with {} model{}. Nothing you say leaves this PC.", list.len(), if list.len() == 1 { "" } else { "s" })).color(good()));
+                        Some(ModelList::Ready(list)) if !list.entries.is_empty() => {
+                            ui.label(RichText::new(format!("✔ {name} is running with {} model{}. Nothing you say leaves this PC.", list.entries.len(), if list.entries.len() == 1 { "" } else { "s" })).color(good()));
                         }
                         Some(ModelList::Ready(_)) => {
                             ui.label(RichText::new(format!("{name} is running but has no models yet. Download one below or in {name}.")).color(accent()));
@@ -869,7 +869,7 @@ impl QuietApp {
                             changed = true;
                         }
                     }
-                    ui.label(muted("for reasoning models (o-series, GPT-5…); automatic thinks lightly unless Best quality").size(12.5));
+                    ui.label(muted("Automatic uses low effort on supported OpenAI models unless you choose Best quality.").size(12.5));
                 });
                 changed |= toggle_row(
                     ui,
@@ -930,7 +930,6 @@ impl QuietApp {
         });
         drop(store);
         if changed {
-            self.models.lock().unwrap().retain(|k, _| k.starts_with("true|"));
             self.mark();
         }
     }

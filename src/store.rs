@@ -11,7 +11,7 @@ pub const SPEECH_PRESETS: &[(&str, &str, &str, &str)] = &[
     ("local", "Whisper server on this PC (Speaches, LocalAI…)", "http://127.0.0.1:8000/v1", "Systran/faster-whisper-small"),
     ("remote", "Another computer running QuietFlow (paired)", "", ""),
     ("groq", "Groq Whisper (free tier key, very fast)", "https://api.groq.com/openai/v1", "whisper-large-v3-turbo"),
-    ("openai", "OpenAI Whisper (API key)", "https://api.openai.com/v1", "whisper-1"),
+    ("openai", "OpenAI transcription (API key)", "https://api.openai.com/v1", "gpt-transcribe"),
     ("deepgram", "Deepgram Nova (API key)", "https://api.deepgram.com/v1", "nova-3"),
     ("elevenlabs", "ElevenLabs Scribe (API key)", "https://api.elevenlabs.io/v1", "scribe_v1"),
     ("mistral", "Mistral Voxtral (API key)", "https://api.mistral.ai/v1", "voxtral-mini-latest"),

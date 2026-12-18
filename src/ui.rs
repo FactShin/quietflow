@@ -87,70 +87,156 @@ pub fn bar_preview(ui: &mut egui::Ui, combo: &str) {
 
 pub type TestSlot = Arc<Mutex<Option<(bool, String)>>>;
 
-/// Model lists fetched from providers, keyed by service.
+/// A different settings slot, endpoint or account needs a different list.
+/// Keep credentials out of the UI cache and its debug representation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ModelKey {
+    pub(crate) speech: bool,
+    account: u64,
+}
+
 #[derive(Clone)]
 pub enum ModelList {
-    Loading,
-    Ready(Vec<(String, String)>),
+    Loading(Instant),
+    Ready(Arc<providers::catalog::Catalog>),
     Failed(String),
 }
-pub type ModelCache = Arc<Mutex<HashMap<String, ModelList>>>;
+pub type ModelCache = Arc<Mutex<HashMap<ModelKey, ModelList>>>;
 
-pub fn model_key(cfg: &store::ServiceCfg, speech: bool) -> String {
-    format!("{}|{}|{}|{}", speech, cfg.preset, cfg.base_url, !cfg.api_key.is_empty())
+pub fn model_key(cfg: &store::ServiceCfg, speech: bool) -> ModelKey {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    (&cfg.preset, &cfg.base_url, providers::effective_key(cfg), providers::lockdown()).hash(&mut hash);
+    ModelKey { speech, account: hash.finish() }
 }
 
-/// A model box: type any name, or pick from the list the provider gives.
+fn load_models(cfg: &store::ServiceCfg, key: ModelKey, cache: &ModelCache, ctx: &egui::Context) {
+    let started = Instant::now();
+    {
+        let mut map = cache.lock().unwrap();
+        map.retain(|k, _| k.speech != key.speech);
+        map.insert(key, ModelList::Loading(started));
+    }
+    let (cfg, cache, ctx) = (cfg.clone(), cache.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        // Let the user finish editing a key or endpoint. Never let an older
+        // request repopulate a cleared cache or overwrite a newer refresh.
+        let current = |map: &HashMap<ModelKey, ModelList>| {
+            matches!(map.get(&key), Some(ModelList::Loading(t)) if *t == started)
+        };
+        std::thread::sleep(Duration::from_millis(350));
+        if !current(&cache.lock().unwrap()) {
+            return;
+        }
+        let result = providers::catalog::load(&cfg, key.speech);
+        let mut map = cache.lock().unwrap();
+        if current(&map) {
+            map.insert(key, match result {
+                Ok(v) => ModelList::Ready(Arc::new(v)),
+                Err(e) => ModelList::Failed(e),
+            });
+            ctx.request_repaint();
+        }
+    });
+}
+
+fn model_matches(id: &str, label: &str, query: &str) -> bool {
+    let haystack = format!("{id} {label}").to_lowercase();
+    query.split_whitespace().all(|word| haystack.contains(&word.to_lowercase()))
+}
+
+/// Search is separate from the saved model ID. Only an explicit selection or
+/// edit changes it, even if the current model isn't present in the new list.
 pub fn model_picker(ui: &mut egui::Ui, id: &str, cfg: &mut store::ServiceCfg, speech: bool, cache: &ModelCache, ctx: &egui::Context, hint: &str) -> bool {
     let key = model_key(cfg, speech);
     let state = cache.lock().unwrap().get(&key).cloned();
     if state.is_none() {
-        cache.lock().unwrap().insert(key.clone(), ModelList::Loading);
-        let (c2, cache2, ctx2, k2) = (cfg.clone(), cache.clone(), ctx.clone(), key.clone());
-        std::thread::spawn(move || {
-            let r = providers::list_models(&c2, speech);
-            cache2.lock().unwrap().insert(
-                k2,
-                match r {
-                    Ok(v) => ModelList::Ready(v),
-                    Err(e) => ModelList::Failed(e),
-                },
-            );
-            ctx2.request_repaint();
-        });
+        load_models(cfg, key, cache, ctx);
     }
+    let loading = matches!(state, Some(ModelList::Loading(_)) | None);
+    let fallback;
+    let (entries, notice) = match &state {
+        Some(ModelList::Ready(list)) => (&list.entries, list.notice.as_deref()),
+        Some(ModelList::Failed(e)) => {
+            fallback = Vec::new();
+            (&fallback, Some(e.as_str()))
+        }
+        _ => {
+            fallback = providers::catalog::built_in(&cfg.preset, speech);
+            (&fallback, None)
+        }
+    };
+    let panel = ui.make_persistent_id((id, key));
+    let mut query = ctx.data(|d| d.get_temp::<String>(panel));
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.add_sized([110.0, 24.0], egui::Label::new(muted("Model")));
-        changed |= ui.add(egui::TextEdit::singleline(&mut cfg.model).hint_text(hint).desired_width(230.0)).changed();
-        match &state {
-            Some(ModelList::Ready(list)) if !list.is_empty() => {
-                egui::ComboBox::from_id_salt(id).width(150.0).selected_text("Choose…").show_ui(ui, |ui| {
-                    ui.set_min_width(460.0);
-                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                        for (m, note) in list {
-                            let label = if note.is_empty() { m.clone() } else { format!("{m}   —   {note}") };
-                            if ui.selectable_label(&cfg.model == m, label).clicked() {
-                                cfg.model = m.clone();
-                                changed = true;
-                            }
-                        }
-                    });
-                });
-            }
-            Some(ModelList::Loading) | None => {
-                ui.spinner();
-            }
-            Some(ModelList::Ready(_)) => {
-                ui.label(muted("no list").size(12.5));
-            }
-            Some(ModelList::Failed(e)) => {
-                ui.label(RichText::new("list unavailable").color(muted_c()).size(12.5)).on_hover_text(e);
-            }
+    let mut opening = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(110.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_width(110.0);
+            ui.label(muted("Model"));
+        });
+        changed |= ui.add(egui::TextEdit::singleline(&mut cfg.model).hint_text(hint).desired_width(225.0)).changed();
+        if ui.button(if query.is_some() { "Close list" } else { "Choose…" }).clicked() {
+            opening = query.is_none();
+            query = opening.then(String::new);
         }
-        if ui.small_button("↻").on_hover_text("Ask the provider for its models again").clicked() {
-            cache.lock().unwrap().remove(&key);
+        if loading {
+            ui.spinner();
+        } else if ui.button("Refresh").on_hover_text("Check the provider for models again").clicked() {
+            load_models(cfg, key, cache, ctx);
         }
+        if !cfg.model.is_empty() && (crate::cli::is_cli(&cfg.preset) || crate::local_ai::is_local(&cfg.preset))
+            && ui.button("Use default").clicked() {
+            cfg.model.clear();
+            changed = true;
+        }
+    });
+    if let Some(msg) = notice {
+        ui.label(muted(msg).size(12.5));
+    }
+    if let Some(search) = &mut query {
+        let mut close = false;
+        ui.push_id(panel, |ui| {
+            let response = ui.add(egui::TextEdit::singleline(search).hint_text("Search by model name or ID").desired_width(f32::INFINITY));
+            if opening {
+                response.request_focus();
+            }
+            close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut scroll = egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]);
+            if response.changed() || opening {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let mut any = false;
+                for (model, note) in entries {
+                    if !search.is_empty() && !model_matches(model, note, search) {
+                        continue;
+                    }
+                    any = true;
+                    let text = if note.is_empty() { model.clone() } else { format!("{model}    {note}") };
+                    if ui.selectable_label(cfg.model == *model, &text).on_hover_text(text).clicked() {
+                        cfg.model = model.clone();
+                        changed = true;
+                        close = true;
+                    }
+                }
+                if !any {
+                    ui.label(muted(if loading { "Checking for models…" } else { "No matches. You can type an exact ID in Model." }));
+                }
+            });
+            if entries.iter().any(|(_, note)| note.ends_with("· built-in")) {
+                let test = if speech { "Test connection" } else { "Test with a sample" };
+                ui.label(muted(format!("Built-in choices depend on your plan. Use {test} to check access.")).size(12.5));
+            }
+        });
+        if close {
+            query = None;
+        }
+    }
+    ctx.data_mut(|d| match query {
+        Some(s) => d.insert_temp(panel, s),
+        None => d.remove::<String>(panel),
     });
     changed
 }
@@ -822,7 +908,7 @@ pub fn local_quick_setup(ui: &mut egui::Ui, ctx: &egui::Context, found: &FoundSl
 /// One-click model downloads for Ollama.
 pub fn ollama_downloads(ui: &mut egui::Ui, ctx: &egui::Context, cfg: &store::ServiceCfg, slot: &TestSlot, models: &ModelCache, found: &FoundSlot) {
     let have: Vec<String> = match models.lock().unwrap().get(&model_key(cfg, false)) {
-        Some(ModelList::Ready(l)) => l.iter().map(|m| m.0.clone()).collect(),
+        Some(ModelList::Ready(l)) => l.entries.iter().map(|m| m.0.clone()).collect(),
         _ => vec![],
     };
     let busy = matches!(&*slot.lock().unwrap(), Some((true, m)) if m.ends_with('…'));
@@ -1049,7 +1135,7 @@ impl eframe::App for QuietApp {
             if t.elapsed() > Duration::from_millis(700) {
                 let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 s.save();
-                crate::providers::set_lockdown(s.settings.lockdown);
+                crate::providers::set_lockdown(s.settings.lockdown || crate::system::policy().lockdown);
                 crate::providers::set_reasoning(&s.settings.reasoning);
                 crate::local_whisper::set_models_folder(&s.settings.models_folder);
                 crate::local_whisper::set_keep_loaded(s.settings.keep_whisper_loaded);
@@ -2315,4 +2401,27 @@ fn import_personal(s: &mut Store, path: &str) -> (bool, String) {
         n += 1;
     }
     (true, format!("✔ Added {n} lines"))
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+
+    #[test]
+    fn search_is_word_order_independent_and_case_insensitive() {
+        assert!(model_matches("gpt-6.3-astra", "", "Astra 6.3"));
+        assert!(model_matches("claude-opus-5-5", "Claude Opus 5.5", "5.5 OPUS"));
+        assert!(!model_matches("gpt-6.2-astra", "", "Astra 6.3"));
+    }
+
+    #[test]
+    fn changing_a_key_refreshes_the_list_but_choosing_a_model_does_not() {
+        let mut cfg = store::ServiceCfg { preset: "openai".into(), api_key: "account-a".into(), ..Default::default() };
+        let key = model_key(&cfg, false);
+        cfg.model = "gpt-6.3-astra".into();
+        assert!(key == model_key(&cfg, false));
+        assert!(key != model_key(&cfg, true));
+        cfg.api_key = "account-b".into();
+        assert!(key != model_key(&cfg, false));
+    }
 }

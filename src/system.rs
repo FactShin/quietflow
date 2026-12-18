@@ -375,17 +375,38 @@ fn version_tuple(v: &str) -> Vec<u32> {
 
 /// The installer for this computer in a release.
 fn pick_asset(names: &[String]) -> Option<String> {
-    let arch_win = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    let wanted: Vec<String> = if cfg!(windows) {
-        vec![format!("windows-{arch_win}.exe")]
-    } else if cfg!(target_os = "macos") {
-        vec![format!("macos-{}.dmg", std::env::consts::ARCH)]
-    } else if cfg!(target_arch = "aarch64") {
-        vec!["linux-arm64.run".into(), "_arm64.deb".into()]
-    } else {
-        vec!["linux-x64.run".into(), "_amd64.deb".into()]
+    pick_asset_for(names, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn pick_asset_for(names: &[String], os: &str, arch: &str) -> Option<String> {
+    // macOS installers use uname -m ("arm64"), while Rust calls it "aarch64".
+    let suffixes: &[&str] = match (os, arch) {
+        ("windows", "x86_64") => &["windows-x64.exe"],
+        ("windows", "aarch64") => &["windows-arm64.exe"],
+        ("macos", "x86_64") => &["macos-x86_64.dmg"],
+        ("macos", "aarch64") => &["macos-arm64.dmg", "macos-aarch64.dmg"],
+        ("linux", "x86_64") => &["linux-x64.run", "_amd64.deb"],
+        ("linux", "aarch64") => &["linux-arm64.run", "_arm64.deb"],
+        _ => return None,
     };
-    wanted.iter().find_map(|w| names.iter().find(|n| n.ends_with(w.as_str())).cloned())
+    suffixes.iter().find_map(|suffix| names.iter().find(|n| n.ends_with(suffix)).cloned())
+}
+
+#[test]
+fn updater_matches_the_packaged_architectures() {
+    let cases = [
+        ("windows", "x86_64", "windows-x64.exe"),
+        ("windows", "aarch64", "windows-arm64.exe"),
+        ("macos", "x86_64", "macos-x86_64.dmg"),
+        ("macos", "aarch64", "macos-arm64.dmg"),
+        ("linux", "x86_64", "linux-x64.run"),
+        ("linux", "aarch64", "linux-arm64.run"),
+    ];
+    let assets: Vec<_> = cases.iter().map(|(_, _, suffix)| format!("QuietFlow-1.4.0-{suffix}")).collect();
+    for (os, arch, suffix) in cases {
+        assert!(pick_asset_for(&assets, os, arch).unwrap().ends_with(suffix));
+    }
+    assert!(pick_asset_for(&assets, "windows", "x86").is_none());
 }
 
 /// Look for a newer release in `repo` ("owner/name"); "beta" also considers pre-releases.

@@ -174,7 +174,11 @@ impl Running {
     }
 
     /// Send the input, close it, wait for the answer.
-    pub fn finish(mut self, input: &str) -> Result<String, String> {
+    pub fn finish(self, input: &str) -> Result<String, String> {
+        self.finish_with_timeout(input, CLI_TIMEOUT_SECS)
+    }
+
+    fn finish_with_timeout(mut self, input: &str, seconds: u64) -> Result<String, String> {
         if let Some(mut si) = self.stdin.take() {
             let data = input.as_bytes().to_vec();
             std::thread::spawn(move || {
@@ -187,9 +191,10 @@ impl Running {
             match child.try_wait() {
                 Ok(Some(s)) => break s,
                 Ok(None) => {
-                    if t0.elapsed() > Duration::from_secs(CLI_TIMEOUT_SECS) {
+                    if t0.elapsed() > Duration::from_secs(seconds) {
                         let _ = child.kill();
-                        return Err(format!("The program didn't answer within {CLI_TIMEOUT_SECS} seconds"));
+                        let _ = child.wait();
+                        return Err(format!("The program didn't answer within {seconds} seconds"));
                     }
                     std::thread::sleep(Duration::from_millis(15));
                 }
@@ -265,7 +270,7 @@ impl Prepared {
                 let out_file = temp_path("txt");
                 let mut c = Command::new(exe);
                 // Without an API key in the environment Codex uses the signed-in ChatGPT plan.
-                c.env_remove("OPENAI_API_KEY")
+                c.env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY")
                     .current_dir(work_dir())
                     .args(["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--color", "never"])
                     .args(["--ignore-rules"])
@@ -276,8 +281,9 @@ impl Prepared {
                 if !model.is_empty() {
                     c.args(["-m", model]);
                 }
-                if fast {
-                    c.args(["-c", "model_reasoning_effort=\"low\""]);
+                let effort = crate::providers::chosen_effort().or_else(|| fast.then(|| "low".to_string()));
+                if let Some(level) = effort {
+                    c.arg("-c").arg(format!("model_reasoning_effort={level:?}"));
                 }
                 c.arg("-");
                 let mut run = Running::start(c)?;
@@ -315,27 +321,43 @@ fn not_found(name: &str) -> String {
     }
 }
 
-/// Models the ChatGPT plan offers, from the list Codex keeps (~/.codex/models_cache.json).
-pub fn codex_models() -> Result<Vec<(String, String)>, String> {
+/// Ask the same Codex installation that will run cleanup. Older releases may only
+/// have a cache. Never pass the OpenAI API key to the subscription command.
+pub fn codex_models(configured: &str) -> Result<Vec<(String, String)>, String> {
+    if let Some(exe) = find_program("codex", configured) {
+        let mut cmd = Command::new(exe);
+        cmd.env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY").current_dir(work_dir()).args(["debug", "models"]);
+        if let Ok(text) = Running::start(cmd).and_then(|r| r.finish_with_timeout("", 12)) {
+            let models = parse_codex(&text, "Codex");
+            if !models.is_empty() {
+                return Ok(models);
+            }
+        }
+    }
     let path = std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".codex"))
         .join("models_cache.json");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| "Codex hasn't saved its model list yet. Sign in to Codex and run it once.".to_string())?;
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(v["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["visibility"].as_str() == Some("list"))
+    let models = parse_codex(&std::fs::read_to_string(path).unwrap_or_default(), "Codex cache");
+    if models.is_empty() {
+        return Err("Update Codex, sign in to ChatGPT, then select Refresh.".into());
+    }
+    Ok(models)
+}
+
+fn parse_codex(text: &str, source: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    v["models"].as_array().or_else(|| v["data"].as_array()).or_else(|| v.as_array())
+        .into_iter().flatten()
+        .filter(|m| !matches!(m["visibility"].as_str(), Some("hide" | "hidden" | "none")) && m["hidden"] != true)
         .filter_map(|m| {
-            let slug = m["slug"].as_str()?.to_string();
-            let name = m["display_name"].as_str().unwrap_or("");
-            let desc = m["description"].as_str().unwrap_or("");
-            Some((slug, format!("{name} · {desc}")))
+            let id = m["slug"].as_str().or_else(|| m["id"].as_str())?.trim();
+            let name = m["display_name"].as_str().or_else(|| m["displayName"].as_str()).unwrap_or(id);
+            let note = if name == id { source.to_string() } else { format!("{name} · {source}") };
+            (!id.is_empty()).then(|| (id.to_string(), note))
         })
-        .collect())
+        .collect()
 }
 
 /// Models the Grok plan offers, from `grok models`.
@@ -509,4 +531,22 @@ pub fn transcribe(template: &str, wav: &[u8]) -> Result<String, String> {
     let r = run(shell(&line), "");
     let _ = std::fs::remove_file(&f);
     r.map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" "))
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn codex_accepts_new_and_old_catalogs_and_skips_internal_entries() {
+        let json = r#"{"models":[
+            {"slug":"gpt-6.3-astra","display_name":"Astra","visibility":"list"},
+            {"slug":"future-model"}, {"id":"another","displayName":"Another"},
+            {"slug":"private","visibility":"hide"},{"slug":"internal","hidden":true},{"slug":""}
+        ]}"#;
+        let result = parse_codex(json, "Codex");
+        assert_eq!(result.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["gpt-6.3-astra", "future-model", "another"]);
+        assert_eq!(parse_codex(r#"[{"id":"older"}]"#, "Codex cache")[0].1, "Codex cache");
+        assert!(parse_codex("corrupt", "Codex").is_empty());
+    }
 }
